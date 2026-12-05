@@ -1,0 +1,310 @@
+{
+  "settings": {
+    "quizTitle": "امتحان يومي",
+    "quizSubtitle": "يختفي السؤال تلقائياً فور الإجابة عليه أو عند انتهاء الوقت المحدد",
+    "isActive": true,
+    "preventDuplicateAttempts": true
+  },
+  "questions": [
+    {
+      "id": "q-tf-1",
+      "type": "true_false",
+      "prompt": "الشمس هي أقرب نجم إلى كوكب الأرض.",
+      "correctAnswer": "true",
+      "points": 2,
+      "timeLimitSeconds": 20,
+      "order": 1
+    },
+    {
+      "id": "q-mc-1",
+      "type": "multiple_choice",
+      "prompt": "ما هو الغاز الأكثر وفرة في الغلاف الجوي للأرض؟",
+      "options": [
+        "الأكسجين",
+        "النيتروجين",
+        "ثاني أكسيد الكربون",
+        "الهيدروجين"
+      ],
+      "correctAnswer": "النيتروجين",
+      "points": 2,
+      "timeLimitSeconds": 25,
+      "order": 2
+    },
+    {
+      "id": "q-fb-1",
+      "type": "fill_blank",
+      "prompt": "عاصمة المملكة العربية السعودية هي ____",
+      "correctAnswer": "الرياض، مدينة الرياض",
+      "points": 2,
+      "timeLimitSeconds": 30,
+      "order": 3
+    },
+    {
+      "id": "q-tf-2",
+      "type": "true_false",
+      "prompt": "عدد قارات العالم يساوي ست قارات فقط.",
+      "correctAnswer": "false",
+      "points": 2,
+      "timeLimitSeconds": 20,
+      "order": 4
+    },
+    {
+      "id": "q-mc-2",
+      "type": "multiple_choice",
+      "prompt": "كم دقيقة في الساعة والنصف؟",
+      "options": [
+        "60 دقيقة",
+        "75 دقيقة",
+        "90 دقيقة",
+        "120 دقيقة"
+      ],
+      "correctAnswer": "90 دقيقة",
+      "points": 2,
+      "timeLimitSeconds": 20,
+      "order": 5
+    },
+    {
+      "id": "q-fb-2",
+      "type": "fill_blank",
+      "prompt": "المحيط الأكبر مساحةً على سطح الأرض هو المحيط ____",
+      "correctAnswer": "الهادي، الهادئ",
+      "points": 2,
+      "timeLimitSeconds": 30,
+      "order": 6
+    }
+  ],
+  "submissions": [
+    {
+      "id": "sub-seed-1",
+      "studentName": "سارة محمود",
+      "grade": "السادس",
+      "section": "أ",
+      "submittedAt": "2026-12-04T08:15:00.000Z",
+      "answers": [
+        {
+          "questionId": "q-tf-1",
+          "questionType": "true_false",
+          "questionPrompt": "الشمس هي أقرب نجم إلى كوكب الأرض.",
+          "studentAnswer": "true",
+          "correctAnswer": "true",
+          "timedOut": false,
+          "isCorrect": true,
+          "pointsEarned": 2,
+          "maxPoints": 2
+        },
+        {
+          "questionId": "q-mc-1",
+          "questionType": "multiple_choice",
+          "questionPrompt": "ما هو الغاز الأكثر وفرة في الغلاف الجوي للأرض؟",
+          "studentAnswer": "النيتروجين",
+          "correctAnswer": "النيتروجين",
+          "timedOut": false,
+          "isCorrect": true,
+          "pointsEarned": 2,
+          "maxPoints": 2
+        },
+        {
+          "questionId": "q-fb-1",
+          "questionType": "fill_blank",
+          "questionPrompt": "عاصمة المملكة العربية السعودية هي ____",
+          "studentAnswer": "الرياض",
+          "correctAnswer": "الرياض، مدينة الرياض",
+          "timedOut": false,
+          "isCorrect": true,
+          "pointsEarned": 2,
+          "maxPoints": 2
+        },
+        {
+          "questionId": "q-tf-2",
+          "questionType": "true_false",
+          "questionPrompt": "عدد قارات العالم يساوي ست قارات فقط.",
+          "studentAnswer": "false",
+          "correctAnswer": "false",
+          "timedOut": false,
+          "isCorrect": true,
+          "pointsEarned": 2,
+          "maxPoints": 2
+        },
+        {
+          "questionId": "q-mc-2",
+          "questionType": "multiple_choice",
+          "questionPrompt": "كم دقيقة في الساعة والنصف؟",
+          "studentAnswer": "90 دقيقة",
+          "correctAnswer": "90 دقيقة",
+          "timedOut": false,
+          "isCorrect": true,
+          "pointsEarned": 2,
+          "maxPoints": 2
+        },
+        {
+          "questionId": "q-fb-2",
+          "questionType": "fill_blank",
+          "questionPrompt": "المحيط الأكبر مساحةً على سطح الأرض هو المحيط ____",
+          "studentAnswer": "الهادي",
+          "correctAnswer": "الهادي، الهادئ",
+          "timedOut": false,
+          "isCorrect": true,
+          "pointsEarned": 2,
+          "maxPoints": 2
+        }
+      ],
+      "totalScore": 12,
+      "maxScore": 12
+    },
+    {
+      "id": "sub-seed-2",
+      "studentName": "عمر خالد",
+      "grade": "السادس",
+      "section": "ب",
+      "submittedAt": "2026-12-04T08:22:00.000Z",
+      "answers": [
+        {
+          "questionId": "q-tf-1",
+          "questionType": "true_false",
+          "questionPrompt": "الشمس هي أقرب نجم إلى كوكب الأرض.",
+          "studentAnswer": "true",
+          "correctAnswer": "true",
+          "timedOut": false,
+          "isCorrect": true,
+          "pointsEarned": 2,
+          "maxPoints": 2
+        },
+        {
+          "questionId": "q-mc-1",
+          "questionType": "multiple_choice",
+          "questionPrompt": "ما هو الغاز الأكثر وفرة في الغلاف الجوي للأرض؟",
+          "studentAnswer": "الأكسجين",
+          "correctAnswer": "النيتروجين",
+          "timedOut": false,
+          "isCorrect": false,
+          "pointsEarned": 0,
+          "maxPoints": 2
+        },
+        {
+          "questionId": "q-fb-1",
+          "questionType": "fill_blank",
+          "questionPrompt": "عاصمة المملكة العربية السعودية هي ____",
+          "studentAnswer": "الرياض",
+          "correctAnswer": "الرياض، مدينة الرياض",
+          "timedOut": false,
+          "isCorrect": true,
+          "pointsEarned": 2,
+          "maxPoints": 2
+        },
+        {
+          "questionId": "q-tf-2",
+          "questionType": "true_false",
+          "questionPrompt": "عدد قارات العالم يساوي ست قارات فقط.",
+          "studentAnswer": "false",
+          "correctAnswer": "false",
+          "timedOut": false,
+          "isCorrect": true,
+          "pointsEarned": 2,
+          "maxPoints": 2
+        },
+        {
+          "questionId": "q-mc-2",
+          "questionType": "multiple_choice",
+          "questionPrompt": "كم دقيقة في الساعة والنصف؟",
+          "studentAnswer": "90 دقيقة",
+          "correctAnswer": "90 دقيقة",
+          "timedOut": false,
+          "isCorrect": true,
+          "pointsEarned": 2,
+          "maxPoints": 2
+        },
+        {
+          "questionId": "q-fb-2",
+          "questionType": "fill_blank",
+          "questionPrompt": "المحيط الأكبر مساحةً على سطح الأرض هو المحيط ____",
+          "studentAnswer": "",
+          "correctAnswer": "الهادي، الهادئ",
+          "timedOut": true,
+          "isCorrect": false,
+          "pointsEarned": 0,
+          "maxPoints": 2
+        }
+      ],
+      "totalScore": 8,
+      "maxScore": 12
+    },
+    {
+      "id": "sub-seed-3",
+      "studentName": "ليان إبراهيم",
+      "grade": "الخامس",
+      "section": "أ",
+      "submittedAt": "2026-12-04T08:30:00.000Z",
+      "answers": [
+        {
+          "questionId": "q-tf-1",
+          "questionType": "true_false",
+          "questionPrompt": "الشمس هي أقرب نجم إلى كوكب الأرض.",
+          "studentAnswer": "true",
+          "correctAnswer": "true",
+          "timedOut": false,
+          "isCorrect": true,
+          "pointsEarned": 2,
+          "maxPoints": 2
+        },
+        {
+          "questionId": "q-mc-1",
+          "questionType": "multiple_choice",
+          "questionPrompt": "ما هو الغاز الأكثر وفرة في الغلاف الجوي للأرض؟",
+          "studentAnswer": "النيتروجين",
+          "correctAnswer": "النيتروجين",
+          "timedOut": false,
+          "isCorrect": true,
+          "pointsEarned": 2,
+          "maxPoints": 2
+        },
+        {
+          "questionId": "q-fb-1",
+          "questionType": "fill_blank",
+          "questionPrompt": "عاصمة المملكة العربية السعودية هي ____",
+          "studentAnswer": "الرياض",
+          "correctAnswer": "الرياض، مدينة الرياض",
+          "timedOut": false,
+          "isCorrect": true,
+          "pointsEarned": 2,
+          "maxPoints": 2
+        },
+        {
+          "questionId": "q-tf-2",
+          "questionType": "true_false",
+          "questionPrompt": "عدد قارات العالم يساوي ست قارات فقط.",
+          "studentAnswer": "true",
+          "correctAnswer": "false",
+          "timedOut": false,
+          "isCorrect": false,
+          "pointsEarned": 0,
+          "maxPoints": 2
+        },
+        {
+          "questionId": "q-mc-2",
+          "questionType": "multiple_choice",
+          "questionPrompt": "كم دقيقة في الساعة والنصف؟",
+          "studentAnswer": "90 دقيقة",
+          "correctAnswer": "90 دقيقة",
+          "timedOut": false,
+          "isCorrect": true,
+          "pointsEarned": 2,
+          "maxPoints": 2
+        },
+        {
+          "questionId": "q-fb-2",
+          "questionType": "fill_blank",
+          "questionPrompt": "المحيط الأكبر مساحةً على سطح الأرض هو المحيط ____",
+          "studentAnswer": "الهادي",
+          "correctAnswer": "الهادي، الهادئ",
+          "timedOut": false,
+          "isCorrect": true,
+          "pointsEarned": 2,
+          "maxPoints": 2
+        }
+      ],
+      "totalScore": 10,
+      "maxScore": 12
+    }
+  ],
+  "teacherCredentialHash": "aa53c1680005823501268d3956c6c0e9:35eadb4b04c1a6e5f11e6150490a36deadf335a878c8a0798030be589afbbf58c6e8c91d3b393b8b018bc2e7d9d753b1852a677eae3df3948a2eab15f29995e9"
+}
