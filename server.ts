@@ -6,6 +6,8 @@ import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import {
   gradeSubmission,
+  isQuizEffectivelyActive,
+  isQuizExpired,
   normalizeArabicText,
   normalizeTrueFalseValue,
   stripCorrectAnswers,
@@ -14,14 +16,25 @@ import {
   type QuestionType,
 } from './src/shared/quizLogic';
 import {
+  createAdminSessionToken,
   createTeacherSessionToken,
+  getEnvAdminPasscode,
   getEnvTeacherPasscode,
   hashPasscode,
+  requireAdminAuth,
   requireTeacherAuth,
   verifyPasscodeHash,
   verifyPlainPasscode,
   type AuthenticatedRequest,
 } from './src/server/auth';
+import {
+  clearStudentActivity,
+  getActiveStudentsSnapshot,
+  getActiveTeacherLastSeenMap,
+  removeTeacherActivity,
+  touchStudentActivity,
+  touchTeacherActivity,
+} from './src/server/activity';
 import {
   createDefaultQuestions,
   findTeacherById,
@@ -175,16 +188,27 @@ async function startServer() {
       return;
     }
 
+    if (teacher.isDisabled) {
+      res.status(403).json({
+        error: 'تم إيقاف اختبارات هذا الأستاذ من قبل إدارة الموقع.',
+      });
+      return;
+    }
+
     const sorted = [...teacher.questions].sort((a, b) => a.order - b.order);
     const totalPoints = sorted.reduce((sum, q) => sum + q.points, 0);
+    const expired = isQuizExpired(teacher.settings);
+    const effectiveSettings = expired
+      ? { ...teacher.settings, isActive: false, examClosesAt: null }
+      : teacher.settings;
 
     res.json({
       quizCode: teacher.quizCode,
       teacherName: teacher.teacherName,
-      settings: teacher.settings,
+      settings: effectiveSettings,
       totalQuestions: sorted.length,
       totalPoints,
-      questions: teacher.settings.isActive ? stripCorrectAnswers(sorted) : [],
+      questions: effectiveSettings.isActive ? stripCorrectAnswers(sorted) : [],
     });
   });
 
@@ -210,6 +234,22 @@ async function startServer() {
       res.status(404).json({
         allowed: false,
         error: 'لم يتم العثور على الاختبار المطلوب.',
+      });
+      return;
+    }
+
+    if (teacher.isDisabled) {
+      res.status(403).json({
+        allowed: false,
+        error: 'تم إيقاف اختبارات هذا الأستاذ من قبل إدارة الموقع.',
+      });
+      return;
+    }
+
+    if (isQuizExpired(teacher.settings)) {
+      res.status(403).json({
+        allowed: false,
+        error: 'انتهى الوقت المحدد للاختبار وتم إغلاقه تلقائياً.',
       });
       return;
     }
@@ -250,6 +290,38 @@ async function startServer() {
     res.json({ allowed: true });
   });
 
+  // Track active student quiz sessions
+  app.post('/api/quiz/heartbeat', (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const sessionId = sanitizeString(body.sessionId, 80);
+    const quizCode = sanitizeString(body.quizCode, 40);
+    const studentName = sanitizeString(body.studentName, 80);
+    const grade = sanitizeString(body.grade, 40);
+    const section = sanitizeString(body.section, 40);
+
+    if (!sessionId || studentName.length < 2) {
+      res.status(400).json({ ok: false });
+      return;
+    }
+
+    const store = readStore();
+    const teacher = findTeacherByQuizCode(store, quizCode || null);
+    if (!teacher || teacher.isDisabled || !isQuizEffectivelyActive(teacher.settings)) {
+      res.status(403).json({ ok: false });
+      return;
+    }
+
+    touchStudentActivity({
+      sessionId,
+      teacherId: teacher.id,
+      quizCode: teacher.quizCode,
+      studentName,
+      grade,
+      section,
+    });
+    res.json({ ok: true });
+  });
+
   // Grade student submission strictly against target teacher's quiz
   app.post('/api/quiz/submit', async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -257,6 +329,7 @@ async function startServer() {
     const grade = sanitizeString(body.grade, 40);
     const section = sanitizeString(body.section, 40);
     const quizCode = sanitizeString(body.quizCode, 40);
+    const sessionId = sanitizeString(body.sessionId, 80);
     const rawAnswers = Array.isArray(body.answers) ? body.answers : [];
 
     if (studentName.length < 2 || !grade || !section) {
@@ -278,6 +351,14 @@ async function startServer() {
         const teacher = findTeacherByQuizCode(store, quizCode || null);
         if (!teacher) {
           throw new Error('QUIZ_NOT_FOUND');
+        }
+        if (teacher.isDisabled) {
+          throw new Error('TEACHER_DISABLED');
+        }
+        if (isQuizExpired(teacher.settings)) {
+          teacher.settings.isActive = false;
+          teacher.settings.examClosesAt = null;
+          throw new Error('QUIZ_EXPIRED');
         }
         if (!teacher.settings.isActive) {
           throw new Error('QUIZ_INACTIVE');
@@ -311,11 +392,20 @@ async function startServer() {
         return created;
       });
 
+      clearStudentActivity(sessionId);
       res.status(201).json({ submission });
     } catch (err) {
       const code = err instanceof Error ? err.message : '';
       if (code === 'QUIZ_NOT_FOUND') {
         res.status(404).json({ error: 'لم يتم العثور على الاختبار المطلوب.' });
+        return;
+      }
+      if (code === 'TEACHER_DISABLED') {
+        res.status(403).json({ error: 'تم إيقاف اختبارات هذا الأستاذ من قبل إدارة الموقع.' });
+        return;
+      }
+      if (code === 'QUIZ_EXPIRED') {
+        res.status(403).json({ error: 'انتهى الوقت المحدد للاختبار وتم إغلاقه تلقائياً.' });
         return;
       }
       if (code === 'QUIZ_INACTIVE') {
@@ -387,13 +477,16 @@ async function startServer() {
         }
 
         const quizCode = generateUniqueQuizCode(store.teachers);
+        const nowIso = new Date().toISOString();
         const teacher: TeacherWorkspace = {
           id: `teacher-${crypto.randomUUID()}`,
           username: normalizedUsername,
           teacherName,
           quizCode,
           credentialHash: hashPasscode(passcode),
-          createdAt: new Date().toISOString(),
+          createdAt: nowIso,
+          lastActiveAt: nowIso,
+          isDisabled: false,
           settings: {
             quizTitle: 'امتحان يومي',
             quizSubtitle: 'يختفي السؤال تلقائياً فور الإجابة عليه أو عند انتهاء الوقت المحدد',
@@ -408,6 +501,7 @@ async function startServer() {
         return teacher;
       });
 
+      touchTeacherActivity(created.id);
       res.status(201).json({
         token: createTeacherSessionToken(created.id),
         teacher: toTeacherProfile(created),
@@ -444,21 +538,30 @@ async function startServer() {
         if (!defaultTeacher) {
           throw new Error('NOT_FOUND');
         }
+        if (defaultTeacher.isDisabled) {
+          throw new Error('TEACHER_DISABLED');
+        }
         if (defaultTeacher.credentialHash) {
           throw new Error('ALREADY_CLAIMED');
         }
         defaultTeacher.credentialHash = hashPasscode(passcode);
+        defaultTeacher.lastActiveAt = new Date().toISOString();
         if (teacherName.length >= 2) {
           defaultTeacher.teacherName = teacherName;
         }
         return defaultTeacher;
       });
 
+      touchTeacherActivity(teacher.id);
       res.status(201).json({
         token: createTeacherSessionToken(teacher.id),
         teacher: toTeacherProfile(teacher),
       });
     } catch (err) {
+      if (err instanceof Error && err.message === 'TEACHER_DISABLED') {
+        res.status(403).json({ error: 'تم إيقاف هذا الحساب من قبل إدارة الموقع.' });
+        return;
+      }
       if (err instanceof Error && err.message === 'ALREADY_CLAIMED') {
         res.status(409).json({ error: 'تم إعداد رمز الأستاذ الرئيسي مسبقاً.' });
         return;
@@ -468,7 +571,7 @@ async function startServer() {
   });
 
   // Teacher login by username or quizCode + passcode
-  app.post('/api/teacher/login', (req, res) => {
+  app.post('/api/teacher/login', async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const identifier = normalizeIdentifier(sanitizeString(body.identifier, 40));
     const passcode = sanitizeString(body.passcode, 64);
@@ -490,28 +593,36 @@ async function startServer() {
       return;
     }
 
+    if (teacher.isDisabled) {
+      res.status(403).json({ error: 'تم إيقاف هذا الحساب من قبل إدارة الموقع.' });
+      return;
+    }
+
     const envPasscode = getEnvTeacherPasscode();
     if (envPasscode && teacher.id === store.defaultTeacherId) {
       if (!verifyPlainPasscode(passcode, envPasscode)) {
         res.status(401).json({ error: 'اسم المستخدم أو الرمز السري غير صحيح.' });
         return;
       }
-      res.json({
-        token: createTeacherSessionToken(teacher.id),
-        teacher: toTeacherProfile(teacher),
-      });
-      return;
+    } else {
+      if (!teacher.credentialHash) {
+        res.status(400).json({ error: 'يرجى إعداد رمز الدخول لهذا الحساب أولاً.' });
+        return;
+      }
+
+      if (!verifyPasscodeHash(passcode, teacher.credentialHash)) {
+        res.status(401).json({ error: 'اسم المستخدم أو الرمز السري غير صحيح.' });
+        return;
+      }
     }
 
-    if (!teacher.credentialHash) {
-      res.status(400).json({ error: 'يرجى إعداد رمز الدخول لهذا الحساب أولاً.' });
-      return;
-    }
-
-    if (!verifyPasscodeHash(passcode, teacher.credentialHash)) {
-      res.status(401).json({ error: 'اسم المستخدم أو الرمز السري غير صحيح.' });
-      return;
-    }
+    await updateStore((latest) => {
+      const target = findTeacherById(latest, teacher.id);
+      if (target) {
+        target.lastActiveAt = new Date().toISOString();
+      }
+    });
+    touchTeacherActivity(teacher.id);
 
     res.json({
       token: createTeacherSessionToken(teacher.id),
@@ -519,8 +630,31 @@ async function startServer() {
     });
   });
 
+  function requireActiveTeacher(
+    req: AuthenticatedRequest,
+    res: express.Response,
+    next: express.NextFunction
+  ): void {
+    const store = readStore();
+    const teacher = findTeacherById(store, req.teacherId!);
+    if (!teacher) {
+      res.status(401).json({ error: 'يجب تسجيل الدخول بحساب الأستاذ للمتابعة.' });
+      return;
+    }
+    if (teacher.isDisabled) {
+      res.status(403).json({ error: 'تم إيقاف هذا الحساب من قبل إدارة الموقع.' });
+      return;
+    }
+    touchTeacherActivity(teacher.id);
+    next();
+  }
+
   // Protected Teacher Routes — strictly scoped to req.teacherId
-  app.get('/api/teacher/dashboard', requireTeacherAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/teacher/heartbeat', requireTeacherAuth, requireActiveTeacher, (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  app.get('/api/teacher/dashboard', requireTeacherAuth, requireActiveTeacher, (req: AuthenticatedRequest, res) => {
     const store = readStore();
     const teacher = findTeacherById(store, req.teacherId!);
     if (!teacher) {
@@ -528,15 +662,19 @@ async function startServer() {
       return;
     }
 
+    const effectiveSettings = isQuizExpired(teacher.settings)
+      ? { ...teacher.settings, isActive: false, examClosesAt: null }
+      : teacher.settings;
+
     res.json({
       teacher: toTeacherProfile(teacher),
-      settings: teacher.settings,
+      settings: effectiveSettings,
       questions: [...teacher.questions].sort((a, b) => a.order - b.order),
       submissions: teacher.submissions,
     });
   });
 
-  app.put('/api/teacher/settings', requireTeacherAuth, async (req: AuthenticatedRequest, res) => {
+  app.put('/api/teacher/settings', requireTeacherAuth, requireActiveTeacher, async (req: AuthenticatedRequest, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const quizTitle = sanitizeString(body.quizTitle, 100);
     const quizSubtitle = sanitizeString(body.quizSubtitle, 220);
@@ -546,16 +684,49 @@ async function startServer() {
       return;
     }
 
+    let examDurationMinutes: number | null = null;
+    if (
+      body.examDurationMinutes !== null &&
+      body.examDurationMinutes !== undefined &&
+      body.examDurationMinutes !== ''
+    ) {
+      const parsedDuration = Math.round(Number(body.examDurationMinutes));
+      if (!Number.isFinite(parsedDuration) || parsedDuration < 1 || parsedDuration > 480) {
+        res.status(400).json({ error: 'يجب أن تكون مدة بقاء الاختبار بين 1 و 480 دقيقة.' });
+        return;
+      }
+      examDurationMinutes = parsedDuration;
+    }
+
+    const nextIsActive = Boolean(body.isActive);
+    const resetExamTimer = Boolean(body.resetExamTimer);
+
     try {
       const updatedSettings = await updateStore((store) => {
         const teacher = findTeacherById(store, req.teacherId!);
         if (!teacher) throw new Error('UNAUTHORIZED');
 
+        let examClosesAt: string | null = null;
+        if (nextIsActive && examDurationMinutes !== null) {
+          const shouldStartFresh =
+            resetExamTimer ||
+            !teacher.settings.examClosesAt ||
+            teacher.settings.examDurationMinutes !== examDurationMinutes ||
+            !teacher.settings.isActive ||
+            isQuizExpired(teacher.settings);
+
+          examClosesAt = shouldStartFresh
+            ? new Date(Date.now() + examDurationMinutes * 60_000).toISOString()
+            : teacher.settings.examClosesAt!;
+        }
+
         teacher.settings = {
           quizTitle,
           quizSubtitle,
-          isActive: Boolean(body.isActive),
+          isActive: nextIsActive,
           preventDuplicateAttempts: Boolean(body.preventDuplicateAttempts),
+          examDurationMinutes,
+          examClosesAt,
         };
         return teacher.settings;
       });
@@ -570,7 +741,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/teacher/questions', requireTeacherAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/teacher/questions', requireTeacherAuth, requireActiveTeacher, async (req: AuthenticatedRequest, res) => {
     const validation = validateQuestionPayload((req.body ?? {}) as Record<string, unknown>);
     if (validation.error || !validation.question) {
       res.status(400).json({ error: validation.error || 'بيانات السؤال غير صالحة.' });
@@ -602,7 +773,7 @@ async function startServer() {
     }
   });
 
-  app.put('/api/teacher/questions/:id', requireTeacherAuth, async (req: AuthenticatedRequest, res) => {
+  app.put('/api/teacher/questions/:id', requireTeacherAuth, requireActiveTeacher, async (req: AuthenticatedRequest, res) => {
     const { id } = req.params;
     const validation = validateQuestionPayload((req.body ?? {}) as Record<string, unknown>);
     if (validation.error || !validation.question) {
@@ -641,7 +812,7 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/teacher/questions/:id', requireTeacherAuth, async (req: AuthenticatedRequest, res) => {
+  app.delete('/api/teacher/questions/:id', requireTeacherAuth, requireActiveTeacher, async (req: AuthenticatedRequest, res) => {
     const { id } = req.params;
     try {
       const questions = await updateStore((store) => {
@@ -664,7 +835,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/teacher/questions/:id/move', requireTeacherAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/teacher/questions/:id/move', requireTeacherAuth, requireActiveTeacher, async (req: AuthenticatedRequest, res) => {
     const { id } = req.params;
     const direction = (req.body ?? {}).direction === 'up' ? 'up' : 'down';
 
@@ -697,7 +868,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/teacher/restore-samples', requireTeacherAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/teacher/restore-samples', requireTeacherAuth, requireActiveTeacher, async (req: AuthenticatedRequest, res) => {
     try {
       const questions = await updateStore((store) => {
         const teacher = findTeacherById(store, req.teacherId!);
@@ -716,7 +887,7 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/teacher/submissions/:id', requireTeacherAuth, async (req: AuthenticatedRequest, res) => {
+  app.delete('/api/teacher/submissions/:id', requireTeacherAuth, requireActiveTeacher, async (req: AuthenticatedRequest, res) => {
     const { id } = req.params;
     try {
       const submissions = await updateStore((store) => {
@@ -736,7 +907,7 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/teacher/submissions', requireTeacherAuth, async (req: AuthenticatedRequest, res) => {
+  app.delete('/api/teacher/submissions', requireTeacherAuth, requireActiveTeacher, async (req: AuthenticatedRequest, res) => {
     try {
       await updateStore((store) => {
         const teacher = findTeacherById(store, req.teacherId!);
@@ -751,6 +922,211 @@ async function startServer() {
         return;
       }
       res.status(500).json({ error: 'تعذر مسح النتائج.' });
+    }
+  });
+
+  // Super Admin Auth & Management Routes
+  app.get('/api/admin/auth-status', (_req, res) => {
+    const store = readStore();
+    const usesEnvPasscode = Boolean(getEnvAdminPasscode());
+    const configured = Boolean(usesEnvPasscode || store.adminCredentialHash);
+    res.json({ configured, usesEnvPasscode });
+  });
+
+  app.post('/api/admin/setup', async (req, res) => {
+    if (getEnvAdminPasscode()) {
+      res.status(409).json({ error: 'الرمز السري للمشرف العام مضبوط مسبقاً في إعدادات الخادم.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const passcode = sanitizeString(body.passcode, 64);
+
+    if (passcode.length < 4) {
+      res.status(400).json({ error: 'يجب أن يتكون رمز المشرف العام من 4 أحرف أو أرقام على الأقل.' });
+      return;
+    }
+
+    try {
+      await updateStore((store) => {
+        if (store.adminCredentialHash) {
+          throw new Error('ALREADY_CONFIGURED');
+        }
+        store.adminCredentialHash = hashPasscode(passcode);
+      });
+
+      res.status(201).json({ token: createAdminSessionToken() });
+    } catch (err) {
+      if (err instanceof Error && err.message === 'ALREADY_CONFIGURED') {
+        res.status(409).json({ error: 'تم إعداد رمز المشرف العام مسبقاً.' });
+        return;
+      }
+      res.status(500).json({ error: 'تعذر حفظ رمز المشرف العام.' });
+    }
+  });
+
+  app.post('/api/admin/login', (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const passcode = sanitizeString(body.passcode, 64);
+    if (!passcode) {
+      res.status(400).json({ error: 'يرجى إدخال الرمز السري للمشرف العام.' });
+      return;
+    }
+
+    const store = readStore();
+    const envPasscode = getEnvAdminPasscode();
+
+    if (envPasscode) {
+      if (!verifyPlainPasscode(passcode, envPasscode)) {
+        res.status(401).json({ error: 'الرمز السري للمشرف العام غير صحيح.' });
+        return;
+      }
+      res.json({ token: createAdminSessionToken() });
+      return;
+    }
+
+    if (!store.adminCredentialHash) {
+      res.status(400).json({ error: 'يرجى إعداد الرمز السري للمشرف العام أولاً.' });
+      return;
+    }
+
+    if (!verifyPasscodeHash(passcode, store.adminCredentialHash)) {
+      res.status(401).json({ error: 'الرمز السري للمشرف العام غير صحيح.' });
+      return;
+    }
+
+    res.json({ token: createAdminSessionToken() });
+  });
+
+  app.get('/api/admin/overview', requireAdminAuth, (_req, res) => {
+    const store = readStore();
+    const activeStudentsRaw = getActiveStudentsSnapshot();
+    const activeTeachersMap = getActiveTeacherLastSeenMap();
+
+    const teacherById = new Map(store.teachers.map((t) => [t.id, t]));
+    const activeStudents = activeStudentsRaw.filter((entry) => {
+      const t = teacherById.get(entry.teacherId);
+      return Boolean(t && !t.isDisabled);
+    });
+
+    const activeStudentCountByTeacher = new Map<string, number>();
+    for (const entry of activeStudents) {
+      activeStudentCountByTeacher.set(
+        entry.teacherId,
+        (activeStudentCountByTeacher.get(entry.teacherId) ?? 0) + 1
+      );
+    }
+
+    const teachers = store.teachers
+      .map((t) => {
+        const lastOnlineMs = activeTeachersMap.get(t.id);
+        const isOnlineNow = Boolean(!t.isDisabled && lastOnlineMs !== undefined);
+        return {
+          id: t.id,
+          username: t.username,
+          teacherName: t.teacherName,
+          quizCode: t.quizCode,
+          createdAt: t.createdAt,
+          lastActiveAt:
+            lastOnlineMs !== undefined
+              ? new Date(lastOnlineMs).toISOString()
+              : t.lastActiveAt ?? null,
+          isOnlineNow,
+          isDisabled: Boolean(t.isDisabled),
+          quizIsActive: isQuizEffectivelyActive(t.settings),
+          quizTitle: t.settings.quizTitle,
+          questionCount: t.questions.length,
+          submissionCount: t.submissions.length,
+          activeStudentsCount: activeStudentCountByTeacher.get(t.id) ?? 0,
+          isDefault: t.id === store.defaultTeacherId,
+        };
+      })
+      .sort((a, b) => {
+        if (a.isOnlineNow !== b.isOnlineNow) return a.isOnlineNow ? -1 : 1;
+        return b.createdAt.localeCompare(a.createdAt);
+      });
+
+    const enabledTeachers = teachers.filter((t) => !t.isDisabled).length;
+    const activeTeachersNow = teachers.filter((t) => t.isOnlineNow).length;
+    const totalSubmissions = teachers.reduce((sum, t) => sum + t.submissionCount, 0);
+    const totalQuestions = teachers.reduce((sum, t) => sum + t.questionCount, 0);
+
+    res.json({
+      stats: {
+        totalTeachers: teachers.length,
+        enabledTeachers,
+        disabledTeachers: teachers.length - enabledTeachers,
+        activeTeachersNow,
+        activeStudentsNow: activeStudents.length,
+        totalSubmissions,
+        totalQuestions,
+      },
+      teachers,
+      activeStudents: activeStudents.map((entry) => ({
+        sessionId: entry.sessionId,
+        studentName: entry.studentName,
+        grade: entry.grade,
+        section: entry.section,
+        quizCode: entry.quizCode,
+        teacherName: teacherById.get(entry.teacherId)?.teacherName ?? '',
+        startedAt: new Date(entry.startedAt).toISOString(),
+        lastSeenAt: new Date(entry.lastSeenAt).toISOString(),
+      })),
+    });
+  });
+
+  app.patch('/api/admin/teachers/:id/status', requireAdminAuth, async (req, res) => {
+    const { id } = req.params;
+    const isDisabled = Boolean((req.body ?? {}).isDisabled);
+
+    try {
+      const updated = await updateStore((store) => {
+        const teacher = findTeacherById(store, id);
+        if (!teacher) throw new Error('NOT_FOUND');
+        teacher.isDisabled = isDisabled;
+        return teacher;
+      });
+
+      if (isDisabled) {
+        removeTeacherActivity(updated.id);
+      }
+
+      res.json({
+        ok: true,
+        teacher: {
+          id: updated.id,
+          isDisabled: Boolean(updated.isDisabled),
+        },
+      });
+    } catch (err) {
+      if (err instanceof Error && err.message === 'NOT_FOUND') {
+        res.status(404).json({ error: 'حساب الأستاذ غير موجود.' });
+        return;
+      }
+      res.status(500).json({ error: 'تعذر تحديث حالة حساب الأستاذ.' });
+    }
+  });
+
+  app.delete('/api/admin/teachers/:id', requireAdminAuth, async (req, res) => {
+    const { id } = req.params;
+    try {
+      await updateStore((store) => {
+        const index = store.teachers.findIndex((t) => t.id === id);
+        if (index === -1) throw new Error('NOT_FOUND');
+        store.teachers.splice(index, 1);
+        if (store.defaultTeacherId === id) {
+          store.defaultTeacherId = store.teachers[0]?.id ?? '';
+        }
+      });
+
+      removeTeacherActivity(id);
+      res.json({ ok: true, deletedId: id });
+    } catch (err) {
+      if (err instanceof Error && err.message === 'NOT_FOUND') {
+        res.status(404).json({ error: 'حساب الأستاذ غير موجود.' });
+        return;
+      }
+      res.status(500).json({ error: 'تعذر حذف حساب الأستاذ.' });
     }
   });
 
