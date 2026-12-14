@@ -82,6 +82,7 @@ export async function submitQuizAnswers(payload: {
   grade: string;
   section: string;
   quizCode?: string;
+  sessionId?: string;
   answers: AnswerInput[];
 }): Promise<{ submission: Submission }> {
   const res = await fetch('/api/quiz/submit', {
@@ -90,6 +91,20 @@ export async function submitQuizAnswers(payload: {
     body: JSON.stringify(payload),
   });
   return parseJsonResponse<{ submission: Submission }>(res);
+}
+
+export async function sendStudentHeartbeat(payload: {
+  sessionId: string;
+  quizCode: string;
+  studentName: string;
+  grade: string;
+  section: string;
+}): Promise<void> {
+  await fetch('/api/quiz/heartbeat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }).catch(() => undefined);
 }
 
 export async function fetchTeacherAuthStatus(): Promise<TeacherAuthStatus> {
@@ -148,9 +163,11 @@ export async function fetchTeacherDashboard(token: string): Promise<TeacherDashb
   return parseJsonResponse<TeacherDashboardPayload>(res);
 }
 
+export type QuizSettingsUpdatePayload = QuizSettings & { resetExamTimer?: boolean };
+
 export async function updateQuizSettings(
   token: string,
-  settings: QuizSettings
+  settings: QuizSettingsUpdatePayload
 ): Promise<{ settings: QuizSettings }> {
   const res = await fetch('/api/teacher/settings', {
     method: 'PUT',
@@ -238,4 +255,116 @@ export async function clearAllSubmissions(
     headers: { Authorization: `Bearer ${token}` },
   });
   return parseJsonResponse<{ submissions: Submission[] }>(res);
+}
+
+export async function sendTeacherHeartbeat(token: string): Promise<void> {
+  const res = await fetch('/api/teacher/heartbeat', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'انتهت جلسة الأستاذ.');
+  }
+}
+
+export interface AdminAuthStatus {
+  configured: boolean;
+  usesEnvPasscode: boolean;
+}
+
+export interface AdminTeacherSummary {
+  id: string;
+  username: string;
+  teacherName: string;
+  quizCode: string;
+  createdAt: string;
+  lastActiveAt: string | null;
+  isOnlineNow: boolean;
+  isDisabled: boolean;
+  quizIsActive: boolean;
+  quizTitle: string;
+  questionCount: number;
+  submissionCount: number;
+  activeStudentsCount: number;
+  isDefault: boolean;
+}
+
+export interface AdminActiveStudent {
+  sessionId: string;
+  studentName: string;
+  grade: string;
+  section: string;
+  quizCode: string;
+  teacherName: string;
+  startedAt: string;
+  lastSeenAt: string;
+}
+
+export interface AdminOverviewPayload {
+  stats: {
+    totalTeachers: number;
+    enabledTeachers: number;
+    disabledTeachers: number;
+    activeTeachersNow: number;
+    activeStudentsNow: number;
+    totalSubmissions: number;
+    totalQuestions: number;
+  };
+  teachers: AdminTeacherSummary[];
+  activeStudents: AdminActiveStudent[];
+}
+
+export async function fetchAdminAuthStatus(): Promise<AdminAuthStatus> {
+  const res = await fetch('/api/admin/auth-status');
+  return parseJsonResponse<AdminAuthStatus>(res);
+}
+
+export async function setupAdminPasscode(passcode: string): Promise<{ token: string }> {
+  const res = await fetch('/api/admin/setup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ passcode }),
+  });
+  return parseJsonResponse<{ token: string }>(res);
+}
+
+export async function loginAdmin(passcode: string): Promise<{ token: string }> {
+  const res = await fetch('/api/admin/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ passcode }),
+  });
+  return parseJsonResponse<{ token: string }>(res);
+}
+
+export async function fetchAdminOverview(token: string): Promise<AdminOverviewPayload> {
+  const res = await fetch('/api/admin/overview', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return parseJsonResponse<AdminOverviewPayload>(res);
+}
+
+export async function setAdminTeacherStatus(
+  token: string,
+  teacherId: string,
+  isDisabled: boolean
+): Promise<{ ok: boolean }> {
+  const res = await fetch(`/api/admin/teachers/${encodeURIComponent(teacherId)}/status`, {
+    method: 'PATCH',
+    headers: authHeaders(token),
+    body: JSON.stringify({ isDisabled }),
+  });
+  return parseJsonResponse<{ ok: boolean }>(res);
+}
+
+export async function deleteAdminTeacher(
+  token: string,
+  teacherId: string
+): Promise<{ ok: boolean; deletedId: string }> {
+  const res = await fetch(`/api/admin/teachers/${encodeURIComponent(teacherId)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return parseJsonResponse<{ ok: boolean; deletedId: string }>(res);
 }
