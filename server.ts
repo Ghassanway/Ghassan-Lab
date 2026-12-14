@@ -16,25 +16,14 @@ import {
   type QuestionType,
 } from './src/shared/quizLogic';
 import {
-  createAdminSessionToken,
   createTeacherSessionToken,
-  getEnvAdminPasscode,
   getEnvTeacherPasscode,
   hashPasscode,
-  requireAdminAuth,
   requireTeacherAuth,
   verifyPasscodeHash,
   verifyPlainPasscode,
   type AuthenticatedRequest,
 } from './src/server/auth';
-import {
-  clearStudentActivity,
-  getActiveStudentsSnapshot,
-  getActiveTeacherLastSeenMap,
-  removeTeacherActivity,
-  touchStudentActivity,
-  touchTeacherActivity,
-} from './src/server/activity';
 import {
   createDefaultQuestions,
   findTeacherById,
@@ -45,6 +34,143 @@ import {
   updateStore,
   type TeacherWorkspace,
 } from './src/server/store';
+
+// Inlined Admin Auth & Live Activity Tracking so server.ts stays self-contained
+const ADMIN_SESSION_SECRET =
+  process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+const ADMIN_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+const STUDENT_ACTIVE_WINDOW_MS = 3 * 60 * 1000;
+const TEACHER_ACTIVE_WINDOW_MS = 5 * 60 * 1000;
+
+interface ActiveStudentEntry {
+  sessionId: string;
+  teacherId: string;
+  quizCode: string;
+  studentName: string;
+  grade: string;
+  section: string;
+  startedAt: number;
+  lastSeenAt: number;
+}
+
+const activeStudents = new Map<string, ActiveStudentEntry>();
+const activeTeachers = new Map<string, { teacherId: string; lastSeenAt: number }>();
+
+function pruneStaleActivity(now = Date.now()): void {
+  for (const [sessionId, entry] of activeStudents.entries()) {
+    if (now - entry.lastSeenAt > STUDENT_ACTIVE_WINDOW_MS) {
+      activeStudents.delete(sessionId);
+    }
+  }
+  for (const [teacherId, entry] of activeTeachers.entries()) {
+    if (now - entry.lastSeenAt > TEACHER_ACTIVE_WINDOW_MS) {
+      activeTeachers.delete(teacherId);
+    }
+  }
+}
+
+function touchStudentActivity(
+  input: Omit<ActiveStudentEntry, 'startedAt' | 'lastSeenAt'>,
+  now = Date.now()
+): void {
+  pruneStaleActivity(now);
+  const existing = activeStudents.get(input.sessionId);
+  activeStudents.set(input.sessionId, {
+    ...input,
+    startedAt: existing?.startedAt ?? now,
+    lastSeenAt: now,
+  });
+}
+
+function clearStudentActivity(sessionId?: string | null): void {
+  if (!sessionId) return;
+  activeStudents.delete(sessionId);
+}
+
+function touchTeacherActivity(teacherId: string, now = Date.now()): void {
+  pruneStaleActivity(now);
+  activeTeachers.set(teacherId, { teacherId, lastSeenAt: now });
+}
+
+function removeTeacherActivity(teacherId: string): void {
+  activeTeachers.delete(teacherId);
+  for (const [sessionId, entry] of activeStudents.entries()) {
+    if (entry.teacherId === teacherId) {
+      activeStudents.delete(sessionId);
+    }
+  }
+}
+
+function getActiveStudentsSnapshot(now = Date.now()): ActiveStudentEntry[] {
+  pruneStaleActivity(now);
+  return Array.from(activeStudents.values()).sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+}
+
+function getActiveTeacherLastSeenMap(now = Date.now()): Map<string, number> {
+  pruneStaleActivity(now);
+  const map = new Map<string, number>();
+  for (const [teacherId, entry] of activeTeachers.entries()) {
+    map.set(teacherId, entry.lastSeenAt);
+  }
+  return map;
+}
+
+function getEnvAdminPasscode(): string {
+  return process.env.ADMIN_PASSCODE?.trim() || '';
+}
+
+function createAdminSessionToken(): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      role: 'admin',
+      exp: Date.now() + ADMIN_TOKEN_TTL_MS,
+      nonce: crypto.randomBytes(8).toString('hex'),
+    })
+  ).toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', ADMIN_SESSION_SECRET)
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${signature}`;
+}
+
+function verifyAdminSessionToken(authHeader?: string): boolean {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+  const token = authHeader.slice('Bearer '.length).trim();
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [payloadB64, sigB64] = parts;
+  if (!payloadB64 || !sigB64) return false;
+
+  const expectedSig = crypto
+    .createHmac('sha256', ADMIN_SESSION_SECRET)
+    .update(payloadB64)
+    .digest('base64url');
+  const bufA = Buffer.from(sigB64);
+  const bufB = Buffer.from(expectedSig);
+  if (bufA.length !== bufB.length || !crypto.timingSafeEqual(bufA, bufB)) return false;
+
+  try {
+    const decoded = JSON.parse(
+      Buffer.from(payloadB64, 'base64url').toString('utf-8')
+    ) as { role?: string; exp?: number };
+    return decoded.role === 'admin' && typeof decoded.exp === 'number' && decoded.exp > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function requireAdminAuth(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+): void {
+  if (!verifyAdminSessionToken(req.headers.authorization)) {
+    res.status(401).json({ error: 'يجب تسجيل الدخول بحساب المشرف العام للمتابعة.' });
+    return;
+  }
+  next();
+}
 
 const PORT = Number(process.env.PORT || 3000);
 const ALLOWED_TYPES: QuestionType[] = ['true_false', 'fill_blank', 'multiple_choice'];
