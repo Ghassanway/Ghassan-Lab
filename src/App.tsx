@@ -5,12 +5,14 @@ import {
   fetchPublicQuiz,
   submitQuizAnswers,
 } from './utils/api';
-import { Header } from './components/Header';
+import { Header, type AppArea } from './components/Header';
 import { StudentEntryView } from './components/StudentEntryView';
 import { QuizRunnerView } from './components/QuizRunnerView';
 import { StudentResultView } from './components/StudentResultView';
 import { TeacherAuthView } from './components/TeacherAuthView';
 import { TeacherDashboardView } from './components/TeacherDashboardView';
+import { AdminAuthView } from './components/AdminAuthView';
+import { AdminDashboardView } from './components/AdminDashboardView';
 
 type StudentStage = 'entry' | 'running' | 'result';
 
@@ -22,9 +24,12 @@ const DEFAULT_SETTINGS: QuizSettings = {
 };
 
 export default function App() {
-  const [activeArea, setActiveArea] = useState<'student' | 'teacher'>(() => {
+  const [activeArea, setActiveArea] = useState<AppArea>(() => {
     const params = new URLSearchParams(window.location.search);
-    return params.get('view') === 'teacher' ? 'teacher' : 'student';
+    const view = params.get('view');
+    if (view === 'teacher') return 'teacher';
+    if (view === 'admin') return 'admin';
+    return 'student';
   });
 
   const [requestedQuizCode, setRequestedQuizCode] = useState<string>(() => {
@@ -52,8 +57,10 @@ export default function App() {
   const [completedSubmission, setCompletedSubmission] = useState<Submission | null>(null);
   const [submissionError, setSubmissionError] = useState<string | null>(null);
 
-  // Teacher session token held strictly in memory (never localStorage/sessionStorage)
+  // Teacher and Admin session tokens held strictly in memory (never localStorage/sessionStorage)
   const [teacherToken, setTeacherToken] = useState<string | null>(null);
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [studentSessionId, setStudentSessionId] = useState<string>('');
 
   const loadPublicQuiz = useCallback(
     async (codeOverride?: string) => {
@@ -114,6 +121,11 @@ export default function App() {
     }
 
     setActiveStudent(student);
+    setStudentSessionId(
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `stu-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    );
     setCompletedSubmission(null);
     setSubmissionError(null);
     setStudentStage('running');
@@ -126,6 +138,7 @@ export default function App() {
       const res = await submitQuizAnswers({
         ...activeStudent,
         quizCode: requestedQuizCode || activeQuizCode,
+        sessionId: studentSessionId,
         answers,
       });
       setCompletedSubmission(res.submission);
@@ -180,6 +193,8 @@ export default function App() {
             {studentStage === 'running' && activeStudent && (
               <QuizRunnerView
                 student={activeStudent}
+                quizCode={requestedQuizCode || activeQuizCode}
+                sessionId={studentSessionId}
                 questions={questions}
                 onComplete={handleCompleteQuiz}
                 submissionError={submissionError}
@@ -193,22 +208,35 @@ export default function App() {
               />
             )}
           </>
-        ) : teacherToken ? (
-          <TeacherDashboardView
-            token={teacherToken}
-            onLogout={() => setTeacherToken(null)}
-            onQuizChanged={() => loadPublicQuiz()}
-            onOpenQuizForStudents={(code) => {
-              setStudentStage('entry');
-              setActiveStudent(null);
-              setCompletedSubmission(null);
-              setActiveArea('student');
-              handleSelectQuizCode(code);
-            }}
+        ) : activeArea === 'teacher' ? (
+          teacherToken ? (
+            <TeacherDashboardView
+              token={teacherToken}
+              onLogout={() => setTeacherToken(null)}
+              onQuizChanged={() => loadPublicQuiz()}
+              onOpenQuizForStudents={(code) => {
+                setStudentStage('entry');
+                setActiveStudent(null);
+                setCompletedSubmission(null);
+                setActiveArea('student');
+                handleSelectQuizCode(code);
+              }}
+            />
+          ) : (
+            <TeacherAuthView
+              onAuthenticated={(token) => setTeacherToken(token)}
+              onCancel={() => setActiveArea('student')}
+            />
+          )
+        ) : adminToken ? (
+          <AdminDashboardView
+            token={adminToken}
+            onLogout={() => setAdminToken(null)}
+            onTeachersChanged={() => loadPublicQuiz()}
           />
         ) : (
-          <TeacherAuthView
-            onAuthenticated={(token) => setTeacherToken(token)}
+          <AdminAuthView
+            onAuthenticated={(token) => setAdminToken(token)}
             onCancel={() => setActiveArea('student')}
           />
         )}
