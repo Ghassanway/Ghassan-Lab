@@ -18,6 +18,19 @@ export interface QuizSettings {
   quizSubtitle: string;
   isActive: boolean;
   preventDuplicateAttempts: boolean;
+  examDurationMinutes?: number | null;
+  examClosesAt?: string | null;
+}
+
+export function isQuizExpired(settings: QuizSettings, now = Date.now()): boolean {
+  if (!settings.examClosesAt) return false;
+  const closesAtMs = Date.parse(settings.examClosesAt);
+  if (!Number.isFinite(closesAtMs)) return false;
+  return closesAtMs <= now;
+}
+
+export function isQuizEffectivelyActive(settings: QuizSettings, now = Date.now()): boolean {
+  return Boolean(settings.isActive) && !isQuizExpired(settings, now);
 }
 
 export interface AnswerInput {
