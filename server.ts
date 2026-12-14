@@ -6,14 +6,13 @@ import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import {
   gradeSubmission,
-  isQuizEffectivelyActive,
-  isQuizExpired,
   normalizeArabicText,
   normalizeTrueFalseValue,
   stripCorrectAnswers,
   type AnswerInput,
   type Question,
   type QuestionType,
+  type QuizSettings,
 } from './src/shared/quizLogic';
 import {
   createTeacherSessionToken,
@@ -35,7 +34,19 @@ import {
   type TeacherWorkspace,
 } from './src/server/store';
 
-// Inlined Admin Auth & Live Activity Tracking so server.ts stays self-contained
+// Inlined Admin Auth, Exam Window & Live Activity Tracking so server.ts stays self-contained
+function isQuizExpired(settings: QuizSettings, now = Date.now()): boolean {
+  const closesAt = (settings as QuizSettings & { examClosesAt?: string | null }).examClosesAt;
+  if (!closesAt) return false;
+  const closesAtMs = Date.parse(closesAt);
+  if (!Number.isFinite(closesAtMs)) return false;
+  return closesAtMs <= now;
+}
+
+function isQuizEffectivelyActive(settings: QuizSettings, now = Date.now()): boolean {
+  return Boolean(settings.isActive) && !isQuizExpired(settings, now);
+}
+
 const ADMIN_SESSION_SECRET =
   process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
 const ADMIN_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
