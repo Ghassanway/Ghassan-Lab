@@ -1,7 +1,11 @@
+import { ShieldCheck } from 'lucide-react';
+
+export type AppArea = 'student' | 'teacher' | 'admin';
+
 interface HeaderProps {
-  activeArea: 'student' | 'teacher';
+  activeArea: AppArea;
   quizInProgress: boolean;
-  onNavigate: (area: 'student' | 'teacher') => void;
+  onNavigate: (area: AppArea) => void;
 }
 
 export function Header({ activeArea, quizInProgress, onNavigate }: HeaderProps) {
@@ -20,11 +24,11 @@ export function Header({ activeArea, quizInProgress, onNavigate }: HeaderProps) 
         </button>
 
         {!quizInProgress ? (
-          <nav aria-label="التنقل الرئيسي" className="flex items-center gap-6 shrink-0">
+          <nav aria-label="التنقل الرئيسي" className="flex items-center gap-2 sm:gap-4 shrink-0">
             <button
               type="button"
               onClick={() => onNavigate('student')}
-              className={`text-sm font-medium whitespace-nowrap shrink-0 py-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 rounded ${
+              className={`text-sm font-medium whitespace-nowrap shrink-0 py-1.5 px-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 rounded ${
                 activeArea === 'student'
                   ? 'text-sky-400 border-b-2 border-sky-400'
                   : 'text-slate-300 hover:text-white'
@@ -35,13 +39,25 @@ export function Header({ activeArea, quizInProgress, onNavigate }: HeaderProps) 
             <button
               type="button"
               onClick={() => onNavigate('teacher')}
-              className={`px-4 py-1.5 text-sm font-semibold rounded-lg whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
+              className={`px-3 sm:px-4 py-1.5 text-sm font-semibold rounded-lg whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                 activeArea === 'teacher'
                   ? 'bg-sky-600 text-white'
                   : 'bg-slate-800 text-slate-100 border border-slate-700 hover:bg-slate-700'
               }`}
             >
               لوحة الأستاذ
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('admin')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-lg whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 ${
+                activeArea === 'admin'
+                  ? 'bg-amber-600 text-white'
+                  : 'bg-slate-800/80 text-amber-300 border border-amber-700/50 hover:bg-slate-800'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>إدارة الموقع</span>
             </button>
           </nav>
         ) : (
