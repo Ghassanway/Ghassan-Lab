@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Clock,
   Pencil,
   Plus,
   RotateCcw,
@@ -14,12 +15,23 @@ import {
   type QuestionType,
   type QuizSettings,
 } from '../shared/quizLogic';
-import type { QuestionDraftPayload } from '../utils/api';
+import type { QuestionDraftPayload, QuizSettingsUpdatePayload } from '../utils/api';
+
+const EXAM_DURATION_PRESETS = [30, 40, 45, 50] as const;
+
+function formatRemainingWindow(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+}
 
 interface TeacherQuestionsTabProps {
   settings: QuizSettings;
   questions: Question[];
-  onSaveSettings: (next: QuizSettings) => Promise<void>;
+  onSaveSettings: (next: QuizSettingsUpdatePayload) => Promise<void>;
   onCreateQuestion: (payload: QuestionDraftPayload) => Promise<void>;
   onUpdateQuestion: (id: string, payload: QuestionDraftPayload) => Promise<void>;
   onDeleteQuestion: (id: string) => Promise<void>;
@@ -44,8 +56,37 @@ export function TeacherQuestionsTab({
   const [preventDuplicateAttempts, setPreventDuplicateAttempts] = useState(
     settings.preventDuplicateAttempts
   );
+  const [useExamTimer, setUseExamTimer] = useState(
+    Boolean(settings.examDurationMinutes && settings.examDurationMinutes > 0)
+  );
+  const [examDurationMinutes, setExamDurationMinutes] = useState(
+    settings.examDurationMinutes && settings.examDurationMinutes > 0
+      ? settings.examDurationMinutes
+      : 40
+  );
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [settingsSavedMsg, setSettingsSavedMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setQuizTitle(settings.quizTitle);
+    setQuizSubtitle(settings.quizSubtitle);
+    setIsActive(settings.isActive);
+    setPreventDuplicateAttempts(settings.preventDuplicateAttempts);
+    setUseExamTimer(Boolean(settings.examDurationMinutes && settings.examDurationMinutes > 0));
+    if (settings.examDurationMinutes && settings.examDurationMinutes > 0) {
+      setExamDurationMinutes(settings.examDurationMinutes);
+    }
+  }, [settings]);
+
+  useEffect(() => {
+    if (!settings.isActive || !settings.examClosesAt) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [settings.isActive, settings.examClosesAt]);
 
   // Question form state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -101,21 +142,32 @@ export function TeacherQuestionsTab({
     }
   }
 
-  async function handleSaveSettingsSubmit(e: FormEvent) {
-    e.preventDefault();
+  async function saveSettingsWithOptions(resetExamTimer = false) {
     setSettingsSaving(true);
     setSettingsSavedMsg(null);
     try {
+      const clampedDuration = useExamTimer
+        ? Math.max(1, Math.min(480, Math.round(Number(examDurationMinutes) || 40)))
+        : null;
       await onSaveSettings({
         quizTitle: quizTitle.trim(),
         quizSubtitle: quizSubtitle.trim(),
         isActive,
         preventDuplicateAttempts,
+        examDurationMinutes: clampedDuration,
+        resetExamTimer,
       });
-      setSettingsSavedMsg('تم حفظ إعدادات الاختبار.');
+      setSettingsSavedMsg(
+        resetExamTimer ? 'تمت إعادة ضبط مؤقت الامتحان.' : 'تم حفظ إعدادات الاختبار.'
+      );
     } finally {
       setSettingsSaving(false);
     }
+  }
+
+  async function handleSaveSettingsSubmit(e: FormEvent) {
+    e.preventDefault();
+    await saveSettingsWithOptions(false);
   }
 
   async function handleQuestionSubmit(e: FormEvent) {
@@ -256,6 +308,79 @@ export function TeacherQuestionsTab({
           >
             {settingsSaving ? 'جاري الحفظ...' : 'حفظ الإعدادات'}
           </button>
+        </div>
+
+        {/* Auto-Close Exam Duration Window */}
+        <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-100 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={useExamTimer}
+                onChange={(e) => setUseExamTimer(e.target.checked)}
+                className="w-4 h-4 accent-sky-500 rounded"
+              />
+              <Clock className="w-4 h-4 text-sky-400" aria-hidden="true" />
+              <span>تحديد وقت لبقاء الامتحان مفتوحاً (يُغلق تلقائياً عند انتهاء الوقت)</span>
+            </label>
+
+            {settings.isActive &&
+              settings.examClosesAt &&
+              Date.parse(settings.examClosesAt) > nowMs && (
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono-num">
+                    يُغلق تلقائياً خلال: {formatRemainingWindow(Date.parse(settings.examClosesAt) - nowMs)}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={settingsSaving}
+                    onClick={() => void saveSettingsWithOptions(true)}
+                    className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition-colors"
+                  >
+                    إعادة ضبط الوقت الآن
+                  </button>
+                </div>
+              )}
+          </div>
+
+          {useExamTimer && (
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {EXAM_DURATION_PRESETS.map((mins) => (
+                  <button
+                    key={mins}
+                    type="button"
+                    onClick={() => setExamDurationMinutes(mins)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                      examDurationMinutes === mins
+                        ? 'bg-sky-600 text-white'
+                        : 'bg-slate-900 border border-slate-700 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {mins} دقيقة
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="exam-duration-minutes"
+                  className="text-xs text-slate-400 whitespace-nowrap"
+                >
+                  أو مدة مخصصة (بالدقائق):
+                </label>
+                <input
+                  id="exam-duration-minutes"
+                  type="number"
+                  min={1}
+                  max={480}
+                  value={examDurationMinutes}
+                  onChange={(e) => setExamDurationMinutes(Number(e.target.value))}
+                  className="w-20 px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs font-mono-num text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+            </div>
+          )}
         </div>
       </form>
 

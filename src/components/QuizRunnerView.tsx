@@ -7,9 +7,12 @@ import {
   type AnswerInput,
   type PublicQuestion,
 } from '../shared/quizLogic';
+import { sendStudentHeartbeat } from '../utils/api';
 
 interface QuizRunnerViewProps {
   student: { studentName: string; grade: string; section: string };
+  quizCode: string;
+  sessionId: string;
   questions: PublicQuestion[];
   onComplete: (answers: AnswerInput[]) => Promise<void>;
   submissionError: string | null;
@@ -17,6 +20,8 @@ interface QuizRunnerViewProps {
 
 export function QuizRunnerView({
   student,
+  quizCode,
+  sessionId,
   questions,
   onComplete,
   submissionError,
@@ -32,6 +37,22 @@ export function QuizRunnerView({
 
   const currentQuestion = questions[currentIndex];
   const isLastQuestion = currentIndex === questions.length - 1;
+
+  // Send periodic heartbeat so Admin can see active students taking exams
+  useEffect(() => {
+    const send = () => {
+      void sendStudentHeartbeat({
+        sessionId,
+        quizCode,
+        studentName: student.studentName,
+        grade: student.grade,
+        section: student.section,
+      });
+    };
+    send();
+    const interval = window.setInterval(send, 25000);
+    return () => window.clearInterval(interval);
+  }, [sessionId, quizCode, student.studentName, student.grade, student.section]);
 
   // Reset per-question timer & input whenever advancing to a new question
   useEffect(() => {

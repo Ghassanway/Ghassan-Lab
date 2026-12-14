@@ -9,9 +9,11 @@ import {
   fetchTeacherDashboard,
   moveQuestion,
   restoreSampleQuestions,
+  sendTeacherHeartbeat,
   updateQuestion,
   updateQuizSettings,
   type QuestionDraftPayload,
+  type QuizSettingsUpdatePayload,
   type TeacherProfile,
 } from '../utils/api';
 import { TeacherResultsTab } from './TeacherResultsTab';
@@ -64,6 +66,18 @@ export function TeacherDashboardView({
     loadDashboard();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      sendTeacherHeartbeat(token).catch((err) => {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('تسجيل الدخول') || msg.includes('إيقاف')) {
+          onLogout();
+        }
+      });
+    }, 45000);
+    return () => window.clearInterval(interval);
+  }, [token, onLogout]);
 
   async function handleCopyShareLink() {
     if (!teacher) return;
@@ -248,7 +262,7 @@ export function TeacherDashboardView({
         <TeacherQuestionsTab
           settings={settings}
           questions={questions}
-          onSaveSettings={async (next) => {
+          onSaveSettings={async (next: QuizSettingsUpdatePayload) => {
             const res = await updateQuizSettings(token, next);
             setSettings(res.settings);
             onQuizChanged();

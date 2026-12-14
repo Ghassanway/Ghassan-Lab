@@ -1,6 +1,15 @@
-import { useState, type FormEvent } from 'react';
-import { AlertCircle, ArrowLeft, KeyRound } from 'lucide-react';
-import type { QuizSettings } from '../shared/quizLogic';
+import { useEffect, useState, type FormEvent } from 'react';
+import { AlertCircle, ArrowLeft, Clock, KeyRound } from 'lucide-react';
+import { isQuizExpired, type QuizSettings } from '../shared/quizLogic';
+
+function formatRemainingTime(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+}
 
 interface StudentEntryViewProps {
   quizCode: string;
@@ -35,6 +44,16 @@ export function StudentEntryView({
 
   const [showCodeSwitcher, setShowCodeSwitcher] = useState(false);
   const [codeInput, setCodeInput] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!settings.isActive || !settings.examClosesAt) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [settings.isActive, settings.examClosesAt]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -133,7 +152,12 @@ export function StudentEntryView({
     );
   }
 
-  const quizUnavailable = !settings.isActive || totalQuestions === 0;
+  const expiredByWindow = isQuizExpired(settings, nowMs);
+  const remainingWindowMs =
+    settings.isActive && settings.examClosesAt && !expiredByWindow
+      ? Math.max(0, Date.parse(settings.examClosesAt) - nowMs)
+      : null;
+  const quizUnavailable = !settings.isActive || expiredByWindow || totalQuestions === 0;
 
   return (
     <section className="max-w-lg mx-auto bg-slate-900 border border-slate-800 rounded-xl p-6 sm:p-8">
@@ -193,6 +217,15 @@ export function StudentEntryView({
           <span className="tabular-nums">{totalPoints} درجة</span>
           <span aria-hidden="true">·</span>
           <span>مؤقت تلقائي لكل سؤال</span>
+          {remainingWindowMs !== null && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1 text-emerald-400 font-mono-num">
+                <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>متاح لمدة {formatRemainingTime(remainingWindowMs)}</span>
+              </span>
+            </>
+          )}
         </div>
       </div>
 
@@ -202,9 +235,11 @@ export function StudentEntryView({
           className="bg-slate-950 border border-slate-800 rounded-lg p-5 text-center space-y-2"
         >
           <p className="font-semibold text-slate-100">
-            {!settings.isActive
-              ? 'الاختبار متوقف حالياً من قِبل الأستاذ'
-              : 'لم يتم إضافة أسئلة في هذا الاختبار بعد'}
+            {expiredByWindow
+              ? 'انتهى الوقت المحدد للاختبار وتم إغلاقه تلقائياً'
+              : !settings.isActive
+                ? 'الاختبار متوقف حالياً من قِبل الأستاذ'
+                : 'لم يتم إضافة أسئلة في هذا الاختبار بعد'}
           </p>
           <p className="text-sm text-slate-400">
             يرجى الانتظار حتى يقوم الأستاذ بإضافة الأسئلة وتفعيل الاختبار، أو الدخول من لوحة الأستاذ.
