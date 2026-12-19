@@ -13,6 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  approveAdminTeacher,
   deleteAdminTeacher,
   fetchAdminOverview,
   setAdminTeacherStatus,
@@ -26,7 +27,7 @@ interface AdminDashboardViewProps {
   onTeachersChanged: () => void;
 }
 
-type TeacherFilter = 'all' | 'online' | 'disabled';
+type TeacherFilter = 'all' | 'pending' | 'online' | 'disabled';
 
 function formatRelativeTime(iso: string | null): string {
   if (!iso) return 'لا يوجد نشاط مسجل';
@@ -103,6 +104,20 @@ export function AdminDashboardView({
     }
   }
 
+  async function handleApproveTeacher(teacherId: string) {
+    setBusyTeacherId(teacherId);
+    setError(null);
+    try {
+      await approveAdminTeacher(token, teacherId);
+      await loadOverview(true);
+      onTeachersChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر الموافقة على الأستاذ.');
+    } finally {
+      setBusyTeacherId(null);
+    }
+  }
+
   async function handleDeleteTeacher(teacherId: string) {
     setBusyTeacherId(teacherId);
     setError(null);
@@ -122,6 +137,7 @@ export function AdminDashboardView({
     if (!overview) return [];
     const query = searchQuery.trim().toLowerCase();
     return overview.teachers.filter((t) => {
+      if (filter === 'pending' && !t.isPendingApproval) return false;
       if (filter === 'online' && !t.isOnlineNow) return false;
       if (filter === 'disabled' && !t.isDisabled) return false;
       if (!query) return true;
@@ -318,10 +334,11 @@ export function AdminDashboardView({
               />
             </div>
 
-            <div className="flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5 text-xs">
+            <div className="flex flex-wrap items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5 text-xs">
               {(
                 [
                   ['all', 'الكل'],
+                  ['pending', `بانتظار الموافقة${stats.pendingTeachers > 0 ? ` (${stats.pendingTeachers})` : ''}`],
                   ['online', 'النشطون الآن'],
                   ['disabled', 'الموقوفون'],
                 ] as const
@@ -342,6 +359,22 @@ export function AdminDashboardView({
             </div>
           </div>
         </div>
+
+        {stats.pendingTeachers > 0 && filter !== 'pending' && (
+          <div className="bg-amber-950/40 border border-amber-700/60 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm text-amber-200">
+            <span>
+              يوجد <strong>{stats.pendingTeachers}</strong> طلب تسجيل أستاذ جديد بانتظار موافقتك قبل
+              دخولهم.
+            </span>
+            <button
+              type="button"
+              onClick={() => setFilter('pending')}
+              className="px-3 py-1 rounded-md bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold"
+            >
+              عرض الطلبات
+            </button>
+          </div>
+        )}
 
         {filteredTeachers.length === 0 ? (
           <p className="text-sm text-slate-400 py-6 text-center">
@@ -376,7 +409,11 @@ export function AdminDashboardView({
                           الافتراضي
                         </span>
                       )}
-                      {teacher.isDisabled ? (
+                      {teacher.isPendingApproval ? (
+                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                          بانتظار الموافقة
+                        </span>
+                      ) : teacher.isDisabled ? (
                         <span className="text-[11px] px-2 py-0.5 rounded-full bg-red-500/15 text-red-300 border border-red-500/30">
                           موقوف عن الدخول
                         </span>
@@ -402,28 +439,40 @@ export function AdminDashboardView({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void handleToggleDisabled(teacher)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 ${
-                        teacher.isDisabled
-                          ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-600/40 hover:bg-emerald-600/30'
-                          : 'bg-amber-600/15 text-amber-300 border border-amber-600/40 hover:bg-amber-600/25'
-                      }`}
-                    >
-                      {teacher.isDisabled ? (
-                        <>
-                          <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>إعادة التفعيل</span>
-                        </>
-                      ) : (
-                        <>
-                          <Ban className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>إيقاف الدخول</span>
-                        </>
-                      )}
-                    </button>
+                    {teacher.isPendingApproval ? (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleApproveTeacher(teacher.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>الموافقة وتفعيل الحساب</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleToggleDisabled(teacher)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 ${
+                          teacher.isDisabled
+                            ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-600/40 hover:bg-emerald-600/30'
+                            : 'bg-amber-600/15 text-amber-300 border border-amber-600/40 hover:bg-amber-600/25'
+                        }`}
+                      >
+                        {teacher.isDisabled ? (
+                          <>
+                            <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>إعادة التفعيل</span>
+                          </>
+                        ) : (
+                          <>
+                            <Ban className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>إيقاف الدخول</span>
+                          </>
+                        )}
+                      </button>
+                    )}
 
                     {isConfirmingDelete ? (
                       <div className="flex items-center gap-1.5">
