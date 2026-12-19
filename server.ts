@@ -7,7 +7,11 @@ import { createServer as createViteServer } from 'vite';
 import {
   gradeSubmission,
   normalizeArabicText,
+  normalizeNumericValue,
   normalizeTrueFalseValue,
+  parseJsonStringArray,
+  parseMatchingPairs,
+  shuffleItems,
   stripCorrectAnswers,
   type AnswerInput,
   type Question,
@@ -184,7 +188,15 @@ function requireAdminAuth(
 }
 
 const PORT = Number(process.env.PORT || 3000);
-const ALLOWED_TYPES: QuestionType[] = ['true_false', 'fill_blank', 'multiple_choice'];
+const ALLOWED_TYPES: QuestionType[] = [
+  'true_false',
+  'fill_blank',
+  'multiple_choice',
+  'multiple_select',
+  'matching',
+  'ordering',
+  'numeric',
+];
 
 function sanitizeString(value: unknown, maxLen: number): string {
   if (typeof value !== 'string') return '';
@@ -282,6 +294,112 @@ function validateQuestionPayload(body: Record<string, unknown>): {
         prompt,
         options,
         correctAnswer,
+        points,
+        timeLimitSeconds,
+      },
+    };
+  }
+
+  if (type === 'multiple_select') {
+    const rawOptions = Array.isArray(body.options) ? body.options : [];
+    const options = rawOptions
+      .map((opt) => sanitizeString(opt, 180))
+      .filter(Boolean);
+
+    if (options.length < 2 || options.length > 6) {
+      return { error: 'يجب توفير اختيارين على الأقل وبحد أقصى 6 اختيارات.' };
+    }
+
+    if (new Set(options).size !== options.length) {
+      return { error: 'يرجى عدم تكرار نفس الاختيار.' };
+    }
+
+    const selected = parseJsonStringArray(String(body.correctAnswer ?? '')).filter((item) =>
+      options.includes(item)
+    );
+    const uniqueSelected = Array.from(new Set(selected));
+    if (uniqueSelected.length === 0) {
+      return { error: 'يرجى تحديد إجابة صحيحة واحدة على الأقل.' };
+    }
+
+    return {
+      question: {
+        type,
+        prompt,
+        options,
+        correctAnswer: JSON.stringify(uniqueSelected),
+        points,
+        timeLimitSeconds,
+      },
+    };
+  }
+
+  if (type === 'matching') {
+    const pairs = parseMatchingPairs(String(body.correctAnswer ?? ''))
+      .map((p) => ({
+        left: sanitizeString(p.left, 150),
+        right: sanitizeString(p.right, 150),
+      }))
+      .filter((p) => p.left && p.right);
+
+    if (pairs.length < 2 || pairs.length > 6) {
+      return { error: 'يجب إضافة صفين على الأقل وبحد أقصى 6 صفوف للتوصيل.' };
+    }
+
+    if (
+      new Set(pairs.map((p) => p.left)).size !== pairs.length ||
+      new Set(pairs.map((p) => p.right)).size !== pairs.length
+    ) {
+      return { error: 'يرجى عدم تكرار العناصر في عمود المطابقة.' };
+    }
+
+    return {
+      question: {
+        type,
+        prompt,
+        options: pairs.map((p) => p.left),
+        correctAnswer: JSON.stringify(pairs),
+        points,
+        timeLimitSeconds,
+      },
+    };
+  }
+
+  if (type === 'ordering') {
+    const items = parseJsonStringArray(String(body.correctAnswer ?? ''))
+      .map((item) => sanitizeString(item, 180))
+      .filter(Boolean);
+
+    if (items.length < 2 || items.length > 6) {
+      return { error: 'يجب إدخال عنصرين على الأقل وبحد أقصى 6 عناصر للترتيب.' };
+    }
+
+    if (new Set(items).size !== items.length) {
+      return { error: 'يرجى عدم تكرار نفس العنصر في الترتيب.' };
+    }
+
+    return {
+      question: {
+        type,
+        prompt,
+        options: shuffleItems(items, true),
+        correctAnswer: JSON.stringify(items),
+        points,
+        timeLimitSeconds,
+      },
+    };
+  }
+
+  if (type === 'numeric') {
+    const normalized = normalizeNumericValue(String(body.correctAnswer ?? ''));
+    if (!normalized) {
+      return { error: 'يرجى إدخال قيمة رقمية صحيحة (مثال: 60 أو 3.5).' };
+    }
+    return {
+      question: {
+        type,
+        prompt,
+        correctAnswer: normalized,
         points,
         timeLimitSeconds,
       },
@@ -478,7 +596,7 @@ async function startServer() {
       const entry = (item ?? {}) as Record<string, unknown>;
       return {
         questionId: sanitizeString(entry.questionId, 80),
-        studentAnswer: sanitizeString(entry.studentAnswer, 250),
+        studentAnswer: sanitizeString(entry.studentAnswer, 2000),
         timedOut: Boolean(entry.timedOut),
       };
     });
