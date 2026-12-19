@@ -116,13 +116,23 @@ export async function registerTeacher(payload: {
   teacherName: string;
   username: string;
   passcode: string;
-}): Promise<{ token: string; teacher: TeacherProfile }> {
+}): Promise<{
+  token?: string;
+  pendingApproval?: boolean;
+  message?: string;
+  teacher: TeacherProfile;
+}> {
   const res = await fetch('/api/teacher/register', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  return parseJsonResponse<{ token: string; teacher: TeacherProfile }>(res);
+  return parseJsonResponse<{
+    token?: string;
+    pendingApproval?: boolean;
+    message?: string;
+    teacher: TeacherProfile;
+  }>(res);
 }
 
 export async function setupDefaultTeacherPasscode(
@@ -282,6 +292,7 @@ export interface AdminTeacherSummary {
   lastActiveAt: string | null;
   isOnlineNow: boolean;
   isDisabled: boolean;
+  isPendingApproval: boolean;
   quizIsActive: boolean;
   quizTitle: string;
   questionCount: number;
@@ -306,6 +317,7 @@ export interface AdminOverviewPayload {
     totalTeachers: number;
     enabledTeachers: number;
     disabledTeachers: number;
+    pendingTeachers: number;
     activeTeachersNow: number;
     activeStudentsNow: number;
     totalSubmissions: number;
@@ -343,6 +355,17 @@ export async function fetchAdminOverview(token: string): Promise<AdminOverviewPa
     headers: { Authorization: `Bearer ${token}` },
   });
   return parseJsonResponse<AdminOverviewPayload>(res);
+}
+
+export async function approveAdminTeacher(
+  token: string,
+  teacherId: string
+): Promise<{ ok: boolean }> {
+  const res = await fetch(`/api/admin/teachers/${encodeURIComponent(teacherId)}/approve`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return parseJsonResponse<{ ok: boolean }>(res);
 }
 
 export async function setAdminTeacherStatus(
