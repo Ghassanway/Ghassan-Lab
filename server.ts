@@ -450,6 +450,13 @@ async function startServer() {
       return;
     }
 
+    if ((teacher as TeacherWorkspace & { isPendingApproval?: boolean }).isPendingApproval) {
+      res.status(403).json({
+        error: 'حساب هذا الأستاذ بانتظار موافقة إدارة الموقع.',
+      });
+      return;
+    }
+
     const sorted = [...teacher.questions].sort((a, b) => a.order - b.order);
     const totalPoints = sorted.reduce((sum, q) => sum + q.points, 0);
     const expired = isQuizExpired(teacher.settings);
@@ -497,6 +504,14 @@ async function startServer() {
       res.status(403).json({
         allowed: false,
         error: 'تم إيقاف اختبارات هذا الأستاذ من قبل إدارة الموقع.',
+      });
+      return;
+    }
+
+    if ((teacher as TeacherWorkspace & { isPendingApproval?: boolean }).isPendingApproval) {
+      res.status(403).json({
+        allowed: false,
+        error: 'حساب هذا الأستاذ بانتظار موافقة إدارة الموقع.',
       });
       return;
     }
@@ -561,7 +576,12 @@ async function startServer() {
 
     const store = readStore();
     const teacher = findTeacherByQuizCode(store, quizCode || null);
-    if (!teacher || teacher.isDisabled || !isQuizEffectivelyActive(teacher.settings)) {
+    if (
+      !teacher ||
+      teacher.isDisabled ||
+      (teacher as TeacherWorkspace & { isPendingApproval?: boolean }).isPendingApproval ||
+      !isQuizEffectivelyActive(teacher.settings)
+    ) {
       res.status(403).json({ ok: false });
       return;
     }
@@ -610,6 +630,9 @@ async function startServer() {
         if (teacher.isDisabled) {
           throw new Error('TEACHER_DISABLED');
         }
+        if ((teacher as TeacherWorkspace & { isPendingApproval?: boolean }).isPendingApproval) {
+          throw new Error('TEACHER_PENDING');
+        }
         if (isQuizExpired(teacher.settings)) {
           teacher.settings.isActive = false;
           teacher.settings.examClosesAt = null;
@@ -657,6 +680,10 @@ async function startServer() {
       }
       if (code === 'TEACHER_DISABLED') {
         res.status(403).json({ error: 'تم إيقاف اختبارات هذا الأستاذ من قبل إدارة الموقع.' });
+        return;
+      }
+      if (code === 'TEACHER_PENDING') {
+        res.status(403).json({ error: 'حساب هذا الأستاذ بانتظار موافقة إدارة الموقع.' });
         return;
       }
       if (code === 'QUIZ_EXPIRED') {
@@ -742,6 +769,7 @@ async function startServer() {
           createdAt: nowIso,
           lastActiveAt: nowIso,
           isDisabled: false,
+          isPendingApproval: true,
           settings: {
             quizTitle: 'امتحان يومي',
             quizSubtitle: 'يختفي السؤال تلقائياً فور الإجابة عليه أو عند انتهاء الوقت المحدد',
@@ -756,9 +784,10 @@ async function startServer() {
         return teacher;
       });
 
-      touchTeacherActivity(created.id);
       res.status(201).json({
-        token: createTeacherSessionToken(created.id),
+        pendingApproval: true,
+        message:
+          'تم إنشاء حسابك بنجاح وهو بانتظار موافقة المشرف العام للموقع قبل أن تتمكن من الدخول وإنشاء الأسئلة.',
         teacher: toTeacherProfile(created),
       });
     } catch (err) {
@@ -853,6 +882,13 @@ async function startServer() {
       return;
     }
 
+    if ((teacher as TeacherWorkspace & { isPendingApproval?: boolean }).isPendingApproval) {
+      res.status(403).json({
+        error: 'حسابك بانتظار موافقة المشرف العام للموقع. يرجى المحاولة بعد تفعيل حسابك.',
+      });
+      return;
+    }
+
     const envPasscode = getEnvTeacherPasscode();
     if (envPasscode && teacher.id === store.defaultTeacherId) {
       if (!verifyPlainPasscode(passcode, envPasscode)) {
@@ -898,6 +934,13 @@ async function startServer() {
     }
     if (teacher.isDisabled) {
       res.status(403).json({ error: 'تم إيقاف هذا الحساب من قبل إدارة الموقع.' });
+      return;
+    }
+
+    if ((teacher as TeacherWorkspace & { isPendingApproval?: boolean }).isPendingApproval) {
+      res.status(403).json({
+        error: 'حسابك بانتظار موافقة المشرف العام للموقع. يرجى المحاولة بعد تفعيل حسابك.',
+      });
       return;
     }
     touchTeacherActivity(teacher.id);
@@ -1275,7 +1318,12 @@ async function startServer() {
     const teachers = store.teachers
       .map((t) => {
         const lastOnlineMs = activeTeachersMap.get(t.id);
-        const isOnlineNow = Boolean(!t.isDisabled && lastOnlineMs !== undefined);
+        const isPendingApproval = Boolean(
+          (t as TeacherWorkspace & { isPendingApproval?: boolean }).isPendingApproval
+        );
+        const isOnlineNow = Boolean(
+          !t.isDisabled && !isPendingApproval && lastOnlineMs !== undefined
+        );
         return {
           id: t.id,
           username: t.username,
@@ -1288,6 +1336,7 @@ async function startServer() {
               : t.lastActiveAt ?? null,
           isOnlineNow,
           isDisabled: Boolean(t.isDisabled),
+          isPendingApproval,
           quizIsActive: isQuizEffectivelyActive(t.settings),
           quizTitle: t.settings.quizTitle,
           questionCount: t.questions.length,
@@ -1297,11 +1346,14 @@ async function startServer() {
         };
       })
       .sort((a, b) => {
+        if (a.isPendingApproval !== b.isPendingApproval) return a.isPendingApproval ? -1 : 1;
         if (a.isOnlineNow !== b.isOnlineNow) return a.isOnlineNow ? -1 : 1;
         return b.createdAt.localeCompare(a.createdAt);
       });
 
-    const enabledTeachers = teachers.filter((t) => !t.isDisabled).length;
+    const pendingTeachers = teachers.filter((t) => t.isPendingApproval).length;
+    const enabledTeachers = teachers.filter((t) => !t.isDisabled && !t.isPendingApproval).length;
+    const disabledTeachers = teachers.filter((t) => t.isDisabled).length;
     const activeTeachersNow = teachers.filter((t) => t.isOnlineNow).length;
     const totalSubmissions = teachers.reduce((sum, t) => sum + t.submissionCount, 0);
     const totalQuestions = teachers.reduce((sum, t) => sum + t.questionCount, 0);
@@ -1310,7 +1362,8 @@ async function startServer() {
       stats: {
         totalTeachers: teachers.length,
         enabledTeachers,
-        disabledTeachers: teachers.length - enabledTeachers,
+        disabledTeachers,
+        pendingTeachers,
         activeTeachersNow,
         activeStudentsNow: activeStudents.length,
         totalSubmissions,
@@ -1328,6 +1381,34 @@ async function startServer() {
         lastSeenAt: new Date(entry.lastSeenAt).toISOString(),
       })),
     });
+  });
+
+  app.patch('/api/admin/teachers/:id/approve', requireAdminAuth, async (req, res) => {
+    const { id } = req.params;
+    try {
+      const updated = await updateStore((store) => {
+        const teacher = findTeacherById(store, id);
+        if (!teacher) throw new Error('NOT_FOUND');
+        teacher.isPendingApproval = false;
+        teacher.isDisabled = false;
+        return teacher;
+      });
+
+      res.json({
+        ok: true,
+        teacher: {
+          id: updated.id,
+          isPendingApproval: false,
+          isDisabled: false,
+        },
+      });
+    } catch (err) {
+      if (err instanceof Error && err.message === 'NOT_FOUND') {
+        res.status(404).json({ error: 'حساب الأستاذ غير موجود.' });
+        return;
+      }
+      res.status(500).json({ error: 'تعذر تفعيل حساب الأستاذ.' });
+    }
   });
 
   app.patch('/api/admin/teachers/:id/status', requireAdminAuth, async (req, res) => {
