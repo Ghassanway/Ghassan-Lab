@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Clock, ArrowLeft, Check } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, Check, Clock } from 'lucide-react';
 import {
   formatDurationSeconds,
   getQuestionTypeLabel,
@@ -28,6 +28,9 @@ export function QuizRunnerView({
 }: QuizRunnerViewProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [selectedAnswer, setSelectedAnswer] = useState('');
+  const [selectedMulti, setSelectedMulti] = useState<string[]>([]);
+  const [matchSelections, setMatchSelections] = useState<Record<string, string>>({});
+  const [orderItems, setOrderItems] = useState<string[]>([]);
   const [timeLeft, setTimeLeft] = useState(() => questions[0]?.timeLimitSeconds ?? 20);
   const [collectedAnswers, setCollectedAnswers] = useState<AnswerInput[]>([]);
   const [isFinishing, setIsFinishing] = useState(false);
@@ -58,10 +61,20 @@ export function QuizRunnerView({
   useEffect(() => {
     if (!currentQuestion) return;
     lockedQuestionRef.current = null;
-    setSelectedAnswer('');
+    setSelectedMulti([]);
+    setMatchSelections({});
     setTimeLeft(currentQuestion.timeLimitSeconds);
 
-    if (currentQuestion.type === 'fill_blank') {
+    if (currentQuestion.type === 'ordering') {
+      const initialOrder = [...(currentQuestion.options ?? [])];
+      setOrderItems(initialOrder);
+      setSelectedAnswer(initialOrder.length > 0 ? JSON.stringify(initialOrder) : '');
+    } else {
+      setOrderItems([]);
+      setSelectedAnswer('');
+    }
+
+    if (currentQuestion.type === 'fill_blank' || currentQuestion.type === 'numeric') {
       const id = window.setTimeout(() => blankInputRef.current?.focus(), 60);
       return () => window.clearTimeout(id);
     }
@@ -282,6 +295,164 @@ export function QuizRunnerView({
                   placeholder="اكتب إجابتك هنا..."
                   autoComplete="off"
                   className="w-full min-h-[50px] px-4 py-3 bg-slate-950 border border-slate-700 rounded-xl text-base text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
+                />
+              </div>
+            )}
+
+            {currentQuestion.type === 'multiple_select' && (
+              <div className="space-y-2.5" role="group" aria-label="اختر جميع الإجابات الصحيحة">
+                <p className="text-xs text-slate-400">يمكنك اختيار أكثر من إجابة واحدة</p>
+                {(currentQuestion.options ?? []).map((opt, idx) => {
+                  const active = selectedMulti.includes(opt);
+                  return (
+                    <button
+                      key={`${opt}-${idx}`}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={active}
+                      onClick={() => {
+                        const next = active
+                          ? selectedMulti.filter((item) => item !== opt)
+                          : [...selectedMulti, opt];
+                        setSelectedMulti(next);
+                        setSelectedAnswer(next.length > 0 ? JSON.stringify(next) : '');
+                      }}
+                      className={`w-full min-h-[50px] px-4 py-3 rounded-xl border text-right text-base font-medium transition-colors flex items-center justify-between gap-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
+                        active
+                          ? 'bg-sky-950/70 border-sky-500 text-sky-200 font-semibold'
+                          : 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800'
+                      }`}
+                    >
+                      <span>{opt}</span>
+                      <span
+                        aria-hidden="true"
+                        className={`w-5 h-5 rounded border flex items-center justify-center shrink-0 ${
+                          active ? 'border-sky-500 bg-sky-500 text-white' : 'border-slate-600'
+                        }`}
+                      >
+                        {active && <Check className="w-3.5 h-3.5" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {currentQuestion.type === 'matching' && (
+              <div className="space-y-3">
+                <p className="text-xs text-slate-400">اختر ما يطابق كل عنصر من القائمة المنسدلة</p>
+                {(currentQuestion.options ?? []).map((leftItem, idx) => {
+                  const chosen = matchSelections[leftItem] ?? '';
+                  const choices = currentQuestion.matchChoices ?? [];
+                  return (
+                    <div
+                      key={`${leftItem}-${idx}`}
+                      className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-center bg-slate-950 border border-slate-800 rounded-xl p-3"
+                    >
+                      <div className="text-sm font-semibold text-slate-100">{leftItem}</div>
+                      <select
+                        aria-label={`مطابقة ${leftItem}`}
+                        value={chosen}
+                        onChange={(e) => {
+                          const next = { ...matchSelections, [leftItem]: e.target.value };
+                          setMatchSelections(next);
+                          const allLefts = currentQuestion.options ?? [];
+                          const allFilled =
+                            allLefts.length > 0 && allLefts.every((l) => Boolean(next[l]?.trim()));
+                          setSelectedAnswer(allFilled ? JSON.stringify(next) : '');
+                        }}
+                        className="w-full min-h-[42px] px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                      >
+                        <option value="">— اختر المطابق —</option>
+                        {choices.map((choice, cIdx) => (
+                          <option key={`${choice}-${cIdx}`} value={choice}>
+                            {choice}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {currentQuestion.type === 'ordering' && (
+              <div className="space-y-2.5">
+                <p className="text-xs text-slate-400">
+                  رتّب العناصر من الأعلى (1) إلى الأسفل ({orderItems.length}) باستخدام الأسهم
+                </p>
+                {orderItems.map((item, idx) => (
+                  <div
+                    key={`${item}-${idx}`}
+                    className="flex items-center justify-between gap-3 bg-slate-950 border border-slate-700 rounded-xl px-4 py-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-6 h-6 rounded-full bg-slate-800 text-sky-400 font-mono-num text-xs font-bold flex items-center justify-center shrink-0">
+                        {idx + 1}
+                      </span>
+                      <span className="text-sm sm:text-base font-medium text-slate-100 truncate">
+                        {item}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        aria-label="تحريك للأعلى"
+                        onClick={() => {
+                          if (idx === 0) return;
+                          const next = [...orderItems];
+                          const tmp = next[idx - 1];
+                          next[idx - 1] = next[idx];
+                          next[idx] = tmp;
+                          setOrderItems(next);
+                          setSelectedAnswer(JSON.stringify(next));
+                        }}
+                        className="p-2 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 disabled:opacity-30 text-slate-200"
+                      >
+                        <ArrowUp className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === orderItems.length - 1}
+                        aria-label="تحريك للأسفل"
+                        onClick={() => {
+                          if (idx === orderItems.length - 1) return;
+                          const next = [...orderItems];
+                          const tmp = next[idx + 1];
+                          next[idx + 1] = next[idx];
+                          next[idx] = tmp;
+                          setOrderItems(next);
+                          setSelectedAnswer(JSON.stringify(next));
+                        }}
+                        className="p-2 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 disabled:opacity-30 text-slate-200"
+                      >
+                        <ArrowDown className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {currentQuestion.type === 'numeric' && (
+              <div>
+                <label
+                  htmlFor="numeric-answer"
+                  className="block text-sm font-semibold text-slate-200 mb-2"
+                >
+                  أدخل الإجابة الرقمية (أرقام فقط)
+                </label>
+                <input
+                  ref={blankInputRef}
+                  id="numeric-answer"
+                  type="text"
+                  inputMode="decimal"
+                  value={selectedAnswer}
+                  onChange={(e) => setSelectedAnswer(e.target.value)}
+                  placeholder="مثال: 60 أو 3.5"
+                  autoComplete="off"
+                  className="w-full min-h-[50px] px-4 py-3 bg-slate-950 border border-slate-700 rounded-xl text-base font-mono-num text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
                 />
               </div>
             )}

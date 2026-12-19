@@ -11,6 +11,9 @@ import {
 import {
   formatAnswerDisplay,
   getQuestionTypeLabel,
+  normalizeNumericValue,
+  parseJsonStringArray,
+  parseMatchingPairs,
   type Question,
   type QuestionType,
   type QuizSettings,
@@ -94,6 +97,13 @@ export function TeacherQuestionsTab({
   const [qPrompt, setQPrompt] = useState('');
   const [qOptions, setQOptions] = useState<string[]>(['', '', '', '']);
   const [qCorrectAnswer, setQCorrectAnswer] = useState('true');
+  const [qMultiSelected, setQMultiSelected] = useState<string[]>([]);
+  const [qMatchPairs, setQMatchPairs] = useState<Array<{ left: string; right: string }>>([
+    { left: '', right: '' },
+    { left: '', right: '' },
+    { left: '', right: '' },
+  ]);
+  const [qOrderItems, setQOrderItems] = useState<string[]>(['', '', '']);
   const [qPoints, setQPoints] = useState(2);
   const [qTimeSeconds, setQTimeSeconds] = useState(25);
   const [formError, setFormError] = useState<string | null>(null);
@@ -106,6 +116,13 @@ export function TeacherQuestionsTab({
     setQPrompt('');
     setQOptions(['', '', '', '']);
     setQCorrectAnswer(nextType === 'true_false' ? 'true' : '');
+    setQMultiSelected([]);
+    setQMatchPairs([
+      { left: '', right: '' },
+      { left: '', right: '' },
+      { left: '', right: '' },
+    ]);
+    setQOrderItems(['', '', '']);
     setQPoints(2);
     setQTimeSeconds(25);
     setFormError(null);
@@ -116,11 +133,10 @@ export function TeacherQuestionsTab({
     setFormError(null);
     if (nextType === 'true_false') {
       setQCorrectAnswer('true');
-    } else if (nextType === 'multiple_choice') {
-      setQCorrectAnswer('');
     } else {
       setQCorrectAnswer('');
     }
+    setQMultiSelected([]);
   }
 
   function startEditQuestion(q: Question) {
@@ -131,14 +147,35 @@ export function TeacherQuestionsTab({
     setQTimeSeconds(q.timeLimitSeconds);
     setFormError(null);
 
-    if (q.type === 'multiple_choice') {
+    if (q.type === 'multiple_choice' || q.type === 'multiple_select') {
       const padded = [...(q.options ?? [])];
       while (padded.length < 4) padded.push('');
       setQOptions(padded);
       setQCorrectAnswer(q.correctAnswer);
+      setQMultiSelected(
+        q.type === 'multiple_select' ? parseJsonStringArray(q.correctAnswer) : []
+      );
+    } else if (q.type === 'matching') {
+      const pairs = parseMatchingPairs(q.correctAnswer);
+      setQMatchPairs(
+        pairs.length >= 2
+          ? pairs
+          : [
+              { left: '', right: '' },
+              { left: '', right: '' },
+            ]
+      );
+      setQOptions(['', '', '', '']);
+      setQCorrectAnswer(q.correctAnswer);
+    } else if (q.type === 'ordering') {
+      const items = parseJsonStringArray(q.correctAnswer);
+      setQOrderItems(items.length >= 2 ? items : ['', '', '']);
+      setQOptions(['', '', '', '']);
+      setQCorrectAnswer(q.correctAnswer);
     } else {
       setQOptions(['', '', '', '']);
       setQCorrectAnswer(q.correctAnswer);
+      setQMultiSelected([]);
     }
   }
 
@@ -204,6 +241,69 @@ export function TeacherQuestionsTab({
         prompt: qPrompt.trim(),
         options: cleanedOptions,
         correctAnswer: qCorrectAnswer.trim(),
+        points: Number(qPoints) || 1,
+        timeLimitSeconds: Number(qTimeSeconds) || 25,
+      };
+    } else if (qType === 'multiple_select') {
+      const cleanedOptions = qOptions.map((o) => o.trim()).filter(Boolean);
+      if (cleanedOptions.length < 2) {
+        setFormError('يرجى إدخال اختيارين على الأقل.');
+        return;
+      }
+      const validSelected = Array.from(
+        new Set(qMultiSelected.map((s) => s.trim()).filter((s) => cleanedOptions.includes(s)))
+      );
+      if (validSelected.length === 0) {
+        setFormError('يرجى تحديد إجابة صحيحة واحدة على الأقل.');
+        return;
+      }
+      payload = {
+        type: 'multiple_select',
+        prompt: qPrompt.trim(),
+        options: cleanedOptions,
+        correctAnswer: JSON.stringify(validSelected),
+        points: Number(qPoints) || 1,
+        timeLimitSeconds: Number(qTimeSeconds) || 30,
+      };
+    } else if (qType === 'matching') {
+      const cleanedPairs = qMatchPairs
+        .map((p) => ({ left: p.left.trim(), right: p.right.trim() }))
+        .filter((p) => p.left && p.right);
+      if (cleanedPairs.length < 2) {
+        setFormError('يرجى إدخال صفين مكتملين على الأقل للتوصيل.');
+        return;
+      }
+      payload = {
+        type: 'matching',
+        prompt: qPrompt.trim(),
+        options: cleanedPairs.map((p) => p.left),
+        correctAnswer: JSON.stringify(cleanedPairs),
+        points: Number(qPoints) || 1,
+        timeLimitSeconds: Number(qTimeSeconds) || 40,
+      };
+    } else if (qType === 'ordering') {
+      const cleanedItems = qOrderItems.map((item) => item.trim()).filter(Boolean);
+      if (cleanedItems.length < 2) {
+        setFormError('يرجى إدخال عنصرين على الأقل بالترتيب الصحيح.');
+        return;
+      }
+      payload = {
+        type: 'ordering',
+        prompt: qPrompt.trim(),
+        correctAnswer: JSON.stringify(cleanedItems),
+        points: Number(qPoints) || 1,
+        timeLimitSeconds: Number(qTimeSeconds) || 35,
+      };
+    } else if (qType === 'numeric') {
+      const normalized = normalizeNumericValue(qCorrectAnswer);
+      if (!normalized) {
+        setFormError('يرجى إدخال رقم صحيح أو عشري صالح (مثال: 60 أو 3.5).');
+        return;
+      }
+      payload = {
+        type: 'numeric',
+        prompt: qPrompt.trim(),
+        correctAnswer: normalized,
         points: Number(qPoints) || 1,
         timeLimitSeconds: Number(qTimeSeconds) || 25,
       };
@@ -407,12 +507,15 @@ export function TeacherQuestionsTab({
         {/* Question Type Selector */}
         <div>
           <span className="block text-xs font-semibold text-slate-300 mb-1.5">نموذج السؤال</span>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             {(
               [
                 { value: 'true_false', label: 'صح وخطأ' },
-                { value: 'fill_blank', label: 'املأ الفراغات' },
                 { value: 'multiple_choice', label: 'اختيار من متعدد' },
+                { value: 'multiple_select', label: 'أكثر من إجابة' },
+                { value: 'matching', label: 'توصيل / مطابقة' },
+                { value: 'ordering', label: 'ترتيب صحيح' },
+                { value: 'numeric', label: 'إجابة رقمية' },
               ] as const
             ).map((item) => (
               <button
@@ -533,6 +636,187 @@ export function TeacherQuestionsTab({
                 );
               })}
             </div>
+          </div>
+        )}
+
+        {qType === 'multiple_select' && (
+          <div className="space-y-2.5">
+            <span className="block text-xs font-semibold text-slate-300">
+              الاختيارات (حدّد المربعات بجانب جميع الإجابات الصحيحة)
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {qOptions.map((optVal, idx) => {
+                const trimmed = optVal.trim();
+                const isChecked = trimmed !== '' && qMultiSelected.includes(trimmed);
+                return (
+                  <div key={idx} className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      aria-label={`تحديد الاختيار ${idx + 1} ضمن الإجابات الصحيحة`}
+                      checked={isChecked}
+                      disabled={!trimmed}
+                      onChange={(e) => {
+                        if (!trimmed) return;
+                        if (e.target.checked) {
+                          setQMultiSelected((prev) => Array.from(new Set([...prev, trimmed])));
+                        } else {
+                          setQMultiSelected((prev) => prev.filter((item) => item !== trimmed));
+                        }
+                      }}
+                      className="w-4 h-4 accent-emerald-500 shrink-0 rounded"
+                    />
+                    <input
+                      type="text"
+                      value={optVal}
+                      onChange={(e) => {
+                        const updated = [...qOptions];
+                        const prevVal = updated[idx].trim();
+                        const nextVal = e.target.value;
+                        updated[idx] = nextVal;
+                        setQOptions(updated);
+                        if (prevVal && qMultiSelected.includes(prevVal)) {
+                          setQMultiSelected((prev) =>
+                            nextVal.trim()
+                              ? prev.map((item) => (item === prevVal ? nextVal.trim() : item))
+                              : prev.filter((item) => item !== prevVal)
+                          );
+                        }
+                      }}
+                      placeholder={`الاختيار ${idx + 1}${idx >= 2 ? ' (اختياري)' : ''}`}
+                      className="w-full min-h-[42px] px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {qType === 'matching' && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-300">
+                أزواج المطابقة (العنصر وما يطابقه — يخلط النظام العمود الثاني تلقائياً للطالب)
+              </span>
+              {qMatchPairs.length < 6 && (
+                <button
+                  type="button"
+                  onClick={() => setQMatchPairs((prev) => [...prev, { left: '', right: '' }])}
+                  className="text-xs font-semibold text-sky-400 hover:text-sky-300"
+                >
+                  + إضافة صف
+                </button>
+              )}
+            </div>
+            <div className="space-y-2">
+              {qMatchPairs.map((pair, idx) => (
+                <div key={idx} className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-center">
+                  <input
+                    type="text"
+                    value={pair.left}
+                    onChange={(e) => {
+                      const next = [...qMatchPairs];
+                      next[idx] = { ...next[idx], left: e.target.value };
+                      setQMatchPairs(next);
+                    }}
+                    placeholder={`العنصر ${idx + 1} (مثال: مصر)`}
+                    className="w-full min-h-[42px] px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  />
+                  <input
+                    type="text"
+                    value={pair.right}
+                    onChange={(e) => {
+                      const next = [...qMatchPairs];
+                      next[idx] = { ...next[idx], right: e.target.value };
+                      setQMatchPairs(next);
+                    }}
+                    placeholder={`المطابق له (مثال: القاهرة)`}
+                    className="w-full min-h-[42px] px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  />
+                  {qMatchPairs.length > 2 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setQMatchPairs((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="px-2.5 py-2 text-xs text-red-400 hover:text-red-300 border border-slate-800 rounded-lg"
+                    >
+                      حذف
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {qType === 'ordering' && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-300">
+                اكتب العناصر بالترتيب الصحيح من 1 إلى {qOrderItems.length} (سيبعثرها النظام للطالب تلقائياً)
+              </span>
+              {qOrderItems.length < 6 && (
+                <button
+                  type="button"
+                  onClick={() => setQOrderItems((prev) => [...prev, ''])}
+                  className="text-xs font-semibold text-sky-400 hover:text-sky-300"
+                >
+                  + إضافة عنصر
+                </button>
+              )}
+            </div>
+            <div className="space-y-2">
+              {qOrderItems.map((itemVal, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <span className="w-6 text-center text-xs font-mono-num font-bold text-slate-400">
+                    {idx + 1}
+                  </span>
+                  <input
+                    type="text"
+                    value={itemVal}
+                    onChange={(e) => {
+                      const next = [...qOrderItems];
+                      next[idx] = e.target.value;
+                      setQOrderItems(next);
+                    }}
+                    placeholder={`الخطوة أو العنصر رقم ${idx + 1}`}
+                    className="flex-1 min-h-[42px] px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  />
+                  {qOrderItems.length > 2 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setQOrderItems((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="px-2.5 py-2 text-xs text-red-400 hover:text-red-300 border border-slate-800 rounded-lg"
+                    >
+                      حذف
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {qType === 'numeric' && (
+          <div>
+            <label htmlFor="numeric-correct-answer" className="block text-xs font-semibold text-slate-300 mb-1">
+              الإجابة الرقمية الصحيحة
+            </label>
+            <input
+              id="numeric-correct-answer"
+              type="text"
+              inputMode="decimal"
+              value={qCorrectAnswer}
+              onChange={(e) => setQCorrectAnswer(e.target.value)}
+              placeholder="مثال: 60 أو 3.5"
+              className="w-full max-w-xs min-h-[44px] px-3.5 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm font-mono-num text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500"
+            />
+            <p className="text-xs text-slate-400 mt-1">
+              يقبل النظام الأرقام العربية (١٢٣) والإنجليزية (123) والأرقام العشرية تلقائياً دون أي خطأ إملائي.
+            </p>
           </div>
         )}
 
