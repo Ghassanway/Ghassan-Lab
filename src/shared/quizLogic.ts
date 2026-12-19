@@ -1,4 +1,11 @@
-export type QuestionType = 'true_false' | 'fill_blank' | 'multiple_choice';
+export type QuestionType =
+  | 'true_false'
+  | 'fill_blank'
+  | 'multiple_choice'
+  | 'multiple_select'
+  | 'matching'
+  | 'ordering'
+  | 'numeric';
 
 export interface Question {
   id: string;
@@ -11,7 +18,9 @@ export interface Question {
   order: number;
 }
 
-export type PublicQuestion = Omit<Question, 'correctAnswer'>;
+export type PublicQuestion = Omit<Question, 'correctAnswer'> & {
+  matchChoices?: string[];
+};
 
 export interface QuizSettings {
   quizTitle: string;
@@ -105,6 +114,81 @@ export function normalizeTrueFalseValue(value: string): 'true' | 'false' | '' {
   return '';
 }
 
+export function normalizeNumericValue(value: string): string {
+  if (!value) return '';
+  let text = value.trim();
+  text = text.replace(/[٠-٩]/g, (ch) => String(ARABIC_INDIC_DIGITS.indexOf(ch)));
+  text = text.replace(/[٫,]/g, '.').replace(/\s+/g, '');
+  if (!text || !/^[-+]?\d+(\.\d+)?$/.test(text)) return '';
+  const num = Number(text);
+  return Number.isFinite(num) ? String(num) : '';
+}
+
+export function parseJsonStringArray(raw: string): string[] {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return [];
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) {
+      return parsed.map((item) => String(item ?? '').trim()).filter(Boolean);
+    }
+  } catch {
+    // Fallback ignored
+  }
+  return [];
+}
+
+export interface MatchingPair {
+  left: string;
+  right: string;
+}
+
+export function parseMatchingPairs(raw: string): MatchingPair[] {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return [];
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) {
+      return parsed
+        .map((item) => ({
+          left: String((item as { left?: unknown })?.left ?? '').trim(),
+          right: String((item as { right?: unknown })?.right ?? '').trim(),
+        }))
+        .filter((p) => p.left && p.right);
+    }
+    if (parsed && typeof parsed === 'object') {
+      return Object.entries(parsed as Record<string, unknown>)
+        .map(([left, right]) => ({
+          left: left.trim(),
+          right: String(right ?? '').trim(),
+        }))
+        .filter((p) => p.left && p.right);
+    }
+  } catch {
+    // Fallback ignored
+  }
+  return [];
+}
+
+export function shuffleItems<T>(items: T[], avoidSameOrder = false): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = copy[i];
+    copy[i] = copy[j];
+    copy[j] = tmp;
+  }
+  if (avoidSameOrder && copy.length >= 2) {
+    const same = copy.every((val, idx) => val === items[idx]);
+    if (same) {
+      const first = copy[0];
+      copy[0] = copy[1];
+      copy[1] = first;
+    }
+  }
+  return copy;
+}
+
 export function isAnswerCorrect(
   question: Question,
   studentAnswer: string,
@@ -122,6 +206,42 @@ export function isAnswerCorrect(
 
   if (question.type === 'multiple_choice') {
     return normalizeArabicText(raw) === normalizeArabicText(question.correctAnswer);
+  }
+
+  if (question.type === 'multiple_select') {
+    const expected = Array.from(
+      new Set(parseJsonStringArray(question.correctAnswer).map((v) => normalizeArabicText(v)))
+    ).sort();
+    const actual = Array.from(
+      new Set(parseJsonStringArray(raw).map((v) => normalizeArabicText(v)))
+    ).sort();
+    if (expected.length === 0 || expected.length !== actual.length) return false;
+    return expected.every((val, idx) => val === actual[idx]);
+  }
+
+  if (question.type === 'matching') {
+    const expectedPairs = parseMatchingPairs(question.correctAnswer);
+    const actualPairs = parseMatchingPairs(raw);
+    if (expectedPairs.length === 0 || actualPairs.length !== expectedPairs.length) return false;
+    const actualMap = new Map(
+      actualPairs.map((p) => [normalizeArabicText(p.left), normalizeArabicText(p.right)])
+    );
+    return expectedPairs.every(
+      (p) => actualMap.get(normalizeArabicText(p.left)) === normalizeArabicText(p.right)
+    );
+  }
+
+  if (question.type === 'ordering') {
+    const expected = parseJsonStringArray(question.correctAnswer).map((v) => normalizeArabicText(v));
+    const actual = parseJsonStringArray(raw).map((v) => normalizeArabicText(v));
+    if (expected.length === 0 || expected.length !== actual.length) return false;
+    return expected.every((val, idx) => val === actual[idx]);
+  }
+
+  if (question.type === 'numeric') {
+    const expected = normalizeNumericValue(question.correctAnswer);
+    const actual = normalizeNumericValue(raw);
+    return expected !== '' && expected === actual;
   }
 
   // fill_blank: allow multiple accepted answers separated by comma, Arabic comma, or pipe
@@ -179,7 +299,16 @@ export function gradeSubmission(
 export function stripCorrectAnswers(questions: Question[]): PublicQuestion[] {
   return [...questions]
     .sort((a, b) => a.order - b.order)
-    .map(({ correctAnswer: _hidden, ...rest }) => rest);
+    .map(({ correctAnswer, ...rest }) => {
+      if (rest.type === 'matching') {
+        const pairs = parseMatchingPairs(correctAnswer);
+        return {
+          ...rest,
+          matchChoices: shuffleItems(pairs.map((p) => p.right)),
+        };
+      }
+      return rest;
+    });
 }
 
 export function sortSubmissions(
@@ -228,6 +357,14 @@ export function getQuestionTypeLabel(type: QuestionType): string {
       return 'املأ الفراغ';
     case 'multiple_choice':
       return 'اختيار من متعدد';
+    case 'multiple_select':
+      return 'أكثر من إجابة';
+    case 'matching':
+      return 'توصيل / مطابقة';
+    case 'ordering':
+      return 'ترتيب صحيح';
+    case 'numeric':
+      return 'إجابة رقمية';
   }
 }
 
@@ -243,6 +380,18 @@ export function formatAnswerDisplay(
     const tf = normalizeTrueFalseValue(trimmed);
     if (tf === 'true') return 'صح';
     if (tf === 'false') return 'خطأ';
+  }
+  if (type === 'multiple_select') {
+    const items = parseJsonStringArray(trimmed);
+    return items.length > 0 ? items.join('، ') : trimmed;
+  }
+  if (type === 'ordering') {
+    const items = parseJsonStringArray(trimmed);
+    return items.length > 0 ? items.map((item, i) => `${i + 1}) ${item}`).join(' · ') : trimmed;
+  }
+  if (type === 'matching') {
+    const pairs = parseMatchingPairs(trimmed);
+    return pairs.length > 0 ? pairs.map((p) => `${p.left} ← ${p.right}`).join(' | ') : trimmed;
   }
   return trimmed;
 }
