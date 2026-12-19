@@ -37,6 +37,11 @@ export function TeacherAuthView({ onAuthenticated, onCancel }: TeacherAuthViewPr
   const [defaultConfirmPasscode, setDefaultConfirmPasscode] = useState('');
 
   const [error, setError] = useState<string | null>(null);
+  const [pendingInfo, setPendingInfo] = useState<{
+    message: string;
+    username: string;
+    quizCode: string;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -61,6 +66,7 @@ export function TeacherAuthView({ onAuthenticated, onCancel }: TeacherAuthViewPr
   function switchTab(next: AuthTab) {
     setActiveTab(next);
     setError(null);
+    setPendingInfo(null);
   }
 
   async function handleLoginSubmit(e: FormEvent) {
@@ -114,6 +120,20 @@ export function TeacherAuthView({ onAuthenticated, onCancel }: TeacherAuthViewPr
         username: username.trim(),
         passcode: registerPasscode.trim(),
       });
+      if (res.pendingApproval || !res.token) {
+        setPendingInfo({
+          message:
+            res.message ||
+            'تم إنشاء حسابك بنجاح وهو بانتظار موافقة المشرف العام للموقع قبل أن تتمكن من الدخول وإنشاء الأسئلة.',
+          username: res.teacher.username,
+          quizCode: res.teacher.quizCode,
+        });
+        setTeacherName('');
+        setUsername('');
+        setRegisterPasscode('');
+        setConfirmPasscode('');
+        return;
+      }
       onAuthenticated(res.token, res.teacher);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر إنشاء حساب الأستاذ.');
@@ -185,6 +205,30 @@ export function TeacherAuthView({ onAuthenticated, onCancel }: TeacherAuthViewPr
             : 'أدخل اسم المستخدم (أو كود الاختبار) والرمز السري للدخول إلى لوحتك الخاصة.'}
         </p>
       </div>
+
+      {pendingInfo && (
+        <div
+          role="status"
+          className="bg-amber-950/50 border border-amber-700/70 rounded-xl p-4 space-y-2.5 text-sm text-amber-100"
+        >
+          <p className="font-bold text-amber-300">تم استلام طلب التسجيل بنجاح</p>
+          <p className="text-xs sm:text-sm leading-relaxed text-slate-200">{pendingInfo.message}</p>
+          <p className="text-xs text-slate-300">
+            اسم المستخدم: <span className="font-mono-num text-sky-300">{pendingInfo.username}</span> · كود
+            الاختبار: <span className="font-mono-num text-sky-300">{pendingInfo.quizCode}</span>
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setIdentifier(pendingInfo.username);
+              switchTab('login');
+            }}
+            className="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold rounded-lg"
+          >
+            الانتقال إلى تسجيل الدخول
+          </button>
+        </div>
+      )}
 
       {/* Mode Switcher */}
       <div className="grid grid-cols-2 gap-1 p-1 bg-slate-950 border border-slate-800 rounded-lg">
